@@ -31,3 +31,5 @@ bin/
 apps/gateway/gateway
 
 .ignore.me/
+
+.sandbox-shots/
