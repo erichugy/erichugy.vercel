@@ -4,7 +4,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { createFrame } from "./frame";
 import { createHeightField, rakeParallelLines } from "./heightField";
 import { createFlyingSand } from "./particles";
-import { createRake, type RakePose } from "./rake";
+import { createRake, HANDLE_REACH, HEAD_REST_REACH, type RakePose } from "./rake";
 import {
   carveStep,
   createStroke,
@@ -37,7 +37,6 @@ const FILL = 0.74;
 const PARALLAX = (3 * Math.PI) / 180;
 const LIFT_HEIGHT = 0.075;
 const MAX_HEAD_SPEED = 1.6;
-const HANDLE_REACH = 0.74;
 
 export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = {}): Sandbox {
   const renderer = new THREE.WebGLRenderer({
@@ -126,7 +125,16 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
 
   const rake = createRake();
   box.add(rake.group);
-  const pose: RakePose = { x: -0.2, z: 0.25, heading: 2.13, lift: 0, lay: 1 };
+  const groundAt = (x: number, z: number) => {
+    const half = INNER / 2;
+    if (Math.abs(x) <= half && Math.abs(z) <= half) return field.sample(x, z);
+    if (Math.abs(x) <= half + FRAME.boardWidth && Math.abs(z) <= half + FRAME.boardWidth) {
+      return FRAME.top;
+    }
+    return FRAME.bottom;
+  };
+  const pose: RakePose = { x: -0.2, z: 0.25, heading: 2.13, lift: 0, pitch: 0 };
+  pose.pitch = rake.restPitch(pose.x, pose.z, pose.heading, groundAt);
 
   const reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   let reducedMotion = reducedQuery.matches;
@@ -266,16 +274,23 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
   canvas.addEventListener("pointerup", onPointerUp);
   canvas.addEventListener("pointercancel", onPointerUp);
 
-  // Keeps both head ends and the bar inside the frame for the given heading.
-  const clampHead = (x: number, z: number, heading: number) => {
+  // Keeps both head ends and the bar inside the frame for the given heading;
+  // `reach` is how far the head extends ahead of the tines, which grows once
+  // the rake is tipped over towards its handle.
+  const clampHead = (x: number, z: number, heading: number, reach = 0.014) => {
     const dx = Math.sin(heading);
     const dz = Math.cos(heading);
     const margin = INNER / 2 - 0.008;
-    const ex = Math.abs(dz) * (HEAD_HALF_WIDTH + 0.01) + Math.abs(dx) * 0.014;
-    const ez = Math.abs(dx) * (HEAD_HALF_WIDTH + 0.01) + Math.abs(dz) * 0.014;
+    const across = HEAD_HALF_WIDTH + 0.01;
+    const depth = (reach + 0.014) / 2;
+    const shift = (reach - 0.014) / 2;
+    const ex = Math.abs(dz) * across + Math.abs(dx) * depth;
+    const ez = Math.abs(dx) * across + Math.abs(dz) * depth;
+    const cx = dx * shift;
+    const cz = dz * shift;
     return {
-      x: Math.max(-margin + ex, Math.min(margin - ex, x)),
-      z: Math.max(-margin + ez, Math.min(margin - ez, z)),
+      x: Math.max(-margin + ex, Math.min(margin - ex, x + cx)) - cx,
+      z: Math.max(-margin + ez, Math.min(margin - ez, z + cz)) - cz,
     };
   };
 
@@ -288,9 +303,9 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     if (phase === "approach" && pointerTarget) {
       const goal = clampHead(pointerTarget.x, pointerTarget.z, pose.heading);
       const dist = Math.hypot(goal.x - pose.x, goal.z - pose.z);
-      pose.lay += (0 - pose.lay) * ease(10);
-      const lifted = pose.lay < 0.35 ? LIFT_HEIGHT : pose.lift;
-      const near = dist < 0.012 && pose.lay < 0.05;
+      pose.pitch += (0 - pose.pitch) * ease(10);
+      const lifted = pose.pitch < 0.3 ? LIFT_HEIGHT : pose.lift;
+      const near = dist < 0.012 && pose.pitch < 0.04;
       pose.lift += ((near ? 0 : lifted) - pose.lift) * ease(near ? 16 : 9);
       if (pose.lift > LIFT_HEIGHT * 0.5 || near) {
         const step = Math.min(dist, 2.2 * dt);
@@ -301,7 +316,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
       }
       if (near && pose.lift < 0.0015) {
         pose.lift = 0;
-        pose.lay = 0;
+        pose.pitch = 0;
         phase = "raking";
         stroke = createStroke(field, pose.x, pose.z);
       }
@@ -356,8 +371,8 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
       return;
     }
     if (phase === "release" || phase === "rest") {
-      // A lying handle has no height to clear the frame, so swing it towards
-      // the far corner, the longest run of open sand.
+      // A lying handle has little height to clear the frame, so swing it
+      // towards the far corner, the longest run of open sand.
       let aligned = true;
       const endX = pose.x + Math.sin(pose.heading) * HANDLE_REACH;
       const endZ = pose.z + Math.cos(pose.heading) * HANDLE_REACH;
@@ -369,23 +384,22 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
         const delta = Math.atan2(Math.sin(inward - pose.heading), Math.cos(inward - pose.heading));
         aligned = Math.abs(delta) < 0.01;
         pose.heading += delta * ease(4);
-        const clamped = clampHead(pose.x, pose.z, pose.heading);
-        pose.x = clamped.x;
-        pose.z = clamped.z;
       }
+      const clamped = clampHead(pose.x, pose.z, pose.heading, HEAD_REST_REACH);
+      pose.x += (clamped.x - pose.x) * ease(8);
+      pose.z += (clamped.z - pose.z) * ease(8);
       pose.lift += (0 - pose.lift) * ease(10);
-      pose.lay += (1 - pose.lay) * ease(5);
-      if (pose.lay > 0.999 && aligned) {
-        pose.lay = 1;
-        phase = "rest";
-      }
+      // The rest pitch shrinks at once when the handle swings onto the frame
+      // top; follow it immediately rather than easing through the board.
+      const rest = rake.restPitch(pose.x, pose.z, pose.heading, groundAt);
+      pose.pitch = Math.min(pose.pitch + (rest - pose.pitch) * ease(5), rest);
+      if (rest - pose.pitch < 0.002 && aligned) phase = "rest";
     }
   };
 
   // --- Loop -------------------------------------------------------------
   let raf = 0;
   let last = performance.now();
-  const sandAt = (x: number, z: number) => field.sample(x, z);
 
   const frameTick = (now: number) => {
     raf = requestAnimationFrame(frameTick);
@@ -401,7 +415,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
       field.settle(0.45, 2);
     }
     if (field.consumeChanged()) heightTexture.needsUpdate = true;
-    rake.apply(pose, sandAt, INNER, FRAME.top);
+    rake.apply(pose, groundAt);
 
     const follow = reducedMotion ? 0 : 1 - Math.exp(-dt * 3);
     if (reducedMotion) {
