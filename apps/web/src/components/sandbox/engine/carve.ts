@@ -1,16 +1,18 @@
 import type { HeightField } from "./heightField";
 
-export const TINE_COUNT = 5;
-export const TINE_SPACING = 0.032;
-export const GROOVE_AMPLITUDE = 0.0029;
-export const HEAD_HALF_WIDTH = (TINE_COUNT / 2) * TINE_SPACING;
-
-const EDGE_BLEND = 0.007;
-const BERM_SHARE = 0.32;
-const SIDE_SHARE = 0.1;
-const KICK_SHARE = 0.05;
-
-let scratch = new Float32Array(0);
+/** The cross-section a tool presses into the sand, across its direction of travel. */
+export interface CarveShape {
+  halfWidth: number;
+  /** Width of the soft blend at each side of the footprint. */
+  edge: number;
+  /** Height the sand is set to at lateral offset `u` from the tool's centre line. */
+  profile(level: number, u: number): number;
+  /** Shares of the carried sand dropped in the berm ahead and along both sides each step. */
+  bermShare: number;
+  sideShare: number;
+  sideSigma: number;
+  kickShare: number;
+}
 
 export interface Stroke {
   level: number;
@@ -25,10 +27,12 @@ export type KickFn = (
   volume: number,
 ) => number;
 
-export function createStroke(field: HeightField, x: number, z: number): Stroke {
+let scratch = new Float32Array(0);
+
+export function createStroke(field: HeightField, shape: CarveShape, x: number, z: number): Stroke {
   let sum = 0;
   let count = 0;
-  const r = HEAD_HALF_WIDTH;
+  const r = Math.max(shape.halfWidth, field.cell * 3);
   for (let dz = -r; dz <= r; dz += field.cell * 2) {
     for (let dx = -r; dx <= r; dx += field.cell * 2) {
       sum += field.sample(x + dx, z + dz);
@@ -38,26 +42,25 @@ export function createStroke(field: HeightField, x: number, z: number): Stroke {
   return { level: sum / count, load: 0 };
 }
 
-function tineProfile(level: number, u: number) {
-  return level - GROOVE_AMPLITUDE * Math.cos((u / TINE_SPACING) * Math.PI * 2);
-}
-
-function weightFor(absU: number) {
-  const inner = HEAD_HALF_WIDTH - EDGE_BLEND * 0.4;
+function weightFor(shape: CarveShape, absU: number) {
+  const inner = shape.halfWidth - shape.edge * 0.4;
   if (absU <= inner) return 1;
-  const t = (absU - inner) / EDGE_BLEND;
+  const t = (absU - inner) / shape.edge;
   if (t >= 1) return 0;
   return 1 - t * t * (3 - 2 * t);
 }
 
 /**
- * One rake sub-step. The footprint is overwritten with the tine profile rather
- * than offset by it, so whatever was there before (including old grooves at an
- * angle) is wiped; offsetting is what produced the cross-hatched "waffle".
+ * One tool sub-step. The footprint is overwritten with the tool's profile
+ * rather than offset by it, so whatever was there before (including old
+ * grooves at an angle) is wiped; offsetting is what produced the cross-hatched
+ * "waffle". Whatever the overwrite removes is carried and dropped ahead and
+ * aside, so the total volume of sand never changes.
  */
 export function carveStep(
   field: HeightField,
   stroke: Stroke,
+  shape: CarveShape,
   baseLevel: number,
   px: number,
   pz: number,
@@ -69,7 +72,7 @@ export function carveStep(
   const half = field.size / 2;
   const nx = dz;
   const nz = -dx;
-  const reach = HEAD_HALF_WIDTH + 0.022;
+  const reach = shape.halfWidth + 0.022;
   const behind = -1.8 * cell;
   const front = 5.5 * cell;
 
@@ -108,15 +111,16 @@ export function carveStep(
       const rx = i * cell - half - px;
       const a = rx * dx + rz * dz;
       if (a < stampBack || a > stampFront) continue;
-      const w = weightFor(Math.abs(rx * nx + rz * nz));
+      const w = weightFor(shape, Math.abs(rx * nx + rz * nz));
       if (w <= 0) continue;
       meanSum += h[j * n + i] * w;
       meanW += w;
     }
   }
   if (meanW > 0) {
-    // Averaging over several groove periods keeps the cut level steady when
-    // the head crosses old lines, so no ghost of them is printed back in.
+    // Averaging over the whole footprint keeps the cut level steady when the
+    // tool crosses old lines, so no ghost of them is printed back in. This
+    // only holds for profiles that average to `level` across the footprint.
     stroke.level += (meanSum / meanW - stroke.level) * 0.035;
     stroke.level += (baseLevel - stroke.level) * 0.01;
   }
@@ -129,10 +133,10 @@ export function carveStep(
       const a = rx * dx + rz * dz;
       if (a < stampBack || a > stampFront) continue;
       const u = rx * nx + rz * nz;
-      const w = weightFor(Math.abs(u));
+      const w = weightFor(shape, Math.abs(u));
       if (w <= 0) continue;
       const k = j * n + i;
-      const next = h[k] + (tineProfile(stroke.level, u) - h[k]) * w;
+      const next = h[k] + (shape.profile(stroke.level, u) - h[k]) * w;
       excess += h[k] - next;
       h[k] = next;
     }
@@ -140,18 +144,19 @@ export function carveStep(
   stroke.load += excess;
 
   if (kick && stroke.load > 0) {
-    const wanted = stroke.load * KICK_SHARE;
-    const u = (Math.random() * 2 - 1) * HEAD_HALF_WIDTH;
+    const wanted = stroke.load * shape.kickShare;
+    const u = (Math.random() * 2 - 1) * shape.halfWidth;
     stroke.load -= kick(px + nx * u + dx * cell, pz + nz * u + dz * cell, dx, dz, wanted);
   }
 
-  spreadLoad(field, stroke, px, pz, dx, dz, gi0, gj0, gi1, gj1, BERM_SHARE, SIDE_SHARE);
+  spreadLoad(field, stroke, shape, px, pz, dx, dz, gi0, gj0, gi1, gj1, shape.bermShare, shape.sideShare);
   field.markDirty(gi0, gj0, gi1, gj1);
 }
 
 function spreadLoad(
   field: HeightField,
   stroke: Stroke,
+  shape: CarveShape,
   px: number,
   pz: number,
   dx: number,
@@ -169,8 +174,8 @@ function spreadLoad(
   const nz = -dx;
   const bermCenter = 2.6 * cell;
   const bermSigma = 1.4 * cell;
-  const sideCenter = HEAD_HALF_WIDTH + 0.008;
-  const sideSigma = 0.005;
+  const sideSigma = shape.sideSigma;
+  const sideCenter = shape.halfWidth + sideSigma * 1.6;
 
   let bermW = 0;
   let sideW = 0;
@@ -185,9 +190,9 @@ function spreadLoad(
       const a = rx * dx + rz * dz;
       const u = Math.abs(rx * nx + rz * nz);
       let bw = 0;
-      if (a > 0.6 * cell && u < HEAD_HALF_WIDTH) {
+      if (a > 0.6 * cell && u < shape.halfWidth) {
         const t = (a - bermCenter) / bermSigma;
-        bw = Math.exp(-t * t) * weightFor(u);
+        bw = Math.exp(-t * t) * weightFor(shape, u);
       }
       let sw = 0;
       if (a > -2 * cell && a < 1.5 * cell) {
@@ -215,23 +220,23 @@ function spreadLoad(
   }
 }
 
-/** Drops whatever the head is still carrying as a berm in front of it. */
+/** Drops whatever the tool is still carrying as a berm in front of it. */
 export function releaseLoad(
   field: HeightField,
   stroke: Stroke,
+  shape: CarveShape,
   px: number,
   pz: number,
   dx: number,
   dz: number,
 ) {
   const { n, cell } = field;
-  const reach = HEAD_HALF_WIDTH + 0.022;
-  const r = reach + 6 * cell;
+  const r = shape.halfWidth + 0.022 + 6 * cell;
   const gi0 = Math.max(0, Math.floor(field.toGrid(px - r)));
   const gi1 = Math.min(n - 1, Math.ceil(field.toGrid(px + r)));
   const gj0 = Math.max(0, Math.floor(field.toGrid(pz - r)));
   const gj1 = Math.min(n - 1, Math.ceil(field.toGrid(pz + r)));
-  spreadLoad(field, stroke, px, pz, dx, dz, gi0, gj0, gi1, gj1, 0.8, 0.2);
+  spreadLoad(field, stroke, shape, px, pz, dx, dz, gi0, gj0, gi1, gj1, 0.8, 0.2);
   if (stroke.load !== 0) {
     field.deposit(px, pz, stroke.load);
     stroke.load = 0;

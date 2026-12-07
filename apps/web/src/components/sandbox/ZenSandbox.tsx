@@ -25,8 +25,8 @@ export default function ZenSandbox() {
   return (
     <canvas
       ref={canvasRef}
-      aria-label="Zen sand garden. Drag to rake the sand."
-      className="block h-full w-full cursor-grab touch-none select-none active:cursor-grabbing"
+      aria-label="Zen sand garden. Pick up a tool from the tray beside the box, then drag on the sand to use it."
+      className="block h-full w-full touch-none select-none"
     />
   );
 }

@@ -1,7 +1,13 @@
 import * as THREE from "three";
 
-import { HEAD_HALF_WIDTH, TINE_COUNT, TINE_SPACING } from "./raking";
-import { createWoodTexture } from "./wood";
+import type { CarveShape } from "../carve";
+import { createWoodTexture } from "../wood";
+import type { GroundFn, Implement } from "./hand";
+
+const TINE_COUNT = 5;
+export const TINE_SPACING = 0.032;
+export const GROOVE_AMPLITUDE = 0.0029;
+const HEAD_HALF_WIDTH = (TINE_COUNT / 2) * TINE_SPACING;
 
 const HEAD_LENGTH = HEAD_HALF_WIDTH * 2 + 0.02;
 const HEAD_THICK = 0.03;
@@ -18,11 +24,6 @@ const JOINT_Y = TINE_LENGTH + HEAD_HEIGHT;
 const MAX_PITCH = HANDLE_ANGLE + 0.4;
 const HANDLE_SAMPLES = 56;
 
-/** Upper bound on how far the handle reaches along the heading when laid down. */
-export const HANDLE_REACH = HANDLE_LENGTH + JOINT_Y;
-/** How far the head can tip forward of the tines once laid down. */
-export const HEAD_REST_REACH = JOINT_Y + HEAD_THICK / 2;
-
 // The head's side silhouette (y, z) about the tine tips; the lowest of these
 // decides how high a tilted head has to sit to stay out of the sand.
 const HEAD_PROFILE: readonly [number, number][] = [
@@ -34,8 +35,18 @@ const HEAD_PROFILE: readonly [number, number][] = [
   [JOINT_Y, -HEAD_THICK / 2],
 ];
 
+const SHAPE: CarveShape = {
+  halfWidth: HEAD_HALF_WIDTH,
+  edge: 0.007,
+  profile: (level, u) => level - GROOVE_AMPLITUDE * Math.cos((u / TINE_SPACING) * Math.PI * 2),
+  bermShare: 0.32,
+  sideShare: 0.1,
+  sideSigma: 0.005,
+  kickShare: 0.05,
+};
+
 /** Pitch is a rotation of the whole rigid rake about its tine tips; 0 is tines vertical. */
-export interface RakePose {
+interface RakePose {
   x: number;
   z: number;
   heading: number;
@@ -43,18 +54,14 @@ export interface RakePose {
   pitch: number;
 }
 
-/** Height of whatever would hold the rake up at (x, z): sand, the frame top, or the table. */
-export type GroundFn = (x: number, z: number) => number;
-
-export interface Rake {
-  group: THREE.Group;
-  /** The pitch at which a rake laid down at (x, z, heading) comes to rest on its tines and handle. */
-  restPitch(x: number, z: number, heading: number, groundAt: GroundFn): number;
-  apply(pose: RakePose, groundAt: GroundFn): void;
-  dispose(): void;
+/** Where the rake lies in the tray: tine tips at (x, z), handle along `heading`. */
+interface RakeRest {
+  x: number;
+  z: number;
+  heading: number;
 }
 
-export function createRake(): Rake {
+export function createRake(rest: RakeRest): Implement {
   const texture = createWoodTexture(
     {
       early: [212, 186, 146],
@@ -74,7 +81,7 @@ export function createRake(): Rake {
   });
 
   const group = new THREE.Group();
-  group.rotation.order = "YXZ";
+  group.matrixAutoUpdate = false;
   const geometries: THREE.BufferGeometry[] = [];
   const add = (geometry: THREE.BufferGeometry) => {
     if (!geometries.includes(geometry)) geometries.push(geometry);
@@ -129,13 +136,8 @@ export function createRake(): Rake {
     return ground - TINE_SINK - lowest;
   };
 
-  const handleClearance = (
-    x: number,
-    z: number,
-    heading: number,
-    pitch: number,
-    groundAt: GroundFn,
-  ) => {
+  const handleClearance = (pose: RakePose, groundAt: GroundFn) => {
+    const { x, z, heading, pitch } = pose;
     const baseY = headBase(x, z, heading, pitch, groundAt);
     const dirX = Math.sin(heading);
     const dirZ = Math.cos(heading);
@@ -155,23 +157,33 @@ export function createRake(): Rake {
     return clearance;
   };
 
-  const restPitch: Rake["restPitch"] = (x, z, heading, groundAt) => {
-    if (handleClearance(x, z, heading, MAX_PITCH, groundAt) >= 0) return MAX_PITCH;
+  /** The pitch at which a rake laid down comes to rest on its tines and handle. */
+  const restPitch = (pose: RakePose, groundAt: GroundFn) => {
+    if (handleClearance({ ...pose, pitch: MAX_PITCH }, groundAt) >= 0) return MAX_PITCH;
     let lo = 0;
     let hi = MAX_PITCH;
     for (let i = 0; i < 18; i++) {
       const mid = (lo + hi) / 2;
-      if (handleClearance(x, z, heading, mid, groundAt) >= 0) lo = mid;
+      if (handleClearance({ ...pose, pitch: mid }, groundAt) >= 0) lo = mid;
       else hi = mid;
     }
     return lo;
   };
 
-  const apply: Rake["apply"] = (pose, groundAt) => {
+  const position = new THREE.Vector3();
+  const rotation = new THREE.Euler(0, 0, 0, "YXZ");
+  const quaternion = new THREE.Quaternion();
+  const unit = new THREE.Vector3(1, 1, 1);
+  const poseMatrix = (pose: RakePose, groundAt: GroundFn, out: THREE.Matrix4) => {
     const y = headBase(pose.x, pose.z, pose.heading, pose.pitch, groundAt) + pose.lift;
-    group.position.set(pose.x, y, pose.z);
-    group.rotation.set(pose.pitch, pose.heading, 0);
+    position.set(pose.x, y, pose.z);
+    quaternion.setFromEuler(rotation.set(pose.pitch, pose.heading, 0, "YXZ"));
+    return out.compose(position, quaternion, unit);
   };
+
+  const trayGround: GroundFn = () => 0;
+  const restPose: RakePose = { ...rest, lift: 0, pitch: 0 };
+  restPose.pitch = restPitch(restPose, trayGround);
 
   const dispose = () => {
     for (const g of geometries) g.dispose();
@@ -179,5 +191,14 @@ export function createRake(): Rake {
     texture.dispose();
   };
 
-  return { group, restPitch, apply, dispose };
+  return {
+    object: group,
+    shape: SHAPE,
+    footprint: { across: HEAD_HALF_WIDTH + 0.01, along: 0.016 },
+    hoverLift: 0.075,
+    carryHeading: 0.55,
+    restMatrix: (out) => poseMatrix(restPose, trayGround, out),
+    handMatrix: (pose, groundAt, _yaw, out) => poseMatrix({ ...pose, pitch: 0 }, groundAt, out),
+    dispose,
+  };
 }

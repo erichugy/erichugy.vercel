@@ -4,17 +4,14 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { createFrame } from "./frame";
 import { createHeightField, rakeParallelLines } from "./heightField";
 import { createFlyingSand } from "./particles";
-import { createRake, HANDLE_REACH, HEAD_REST_REACH, type RakePose } from "./rake";
-import {
-  carveStep,
-  createStroke,
-  GROOVE_AMPLITUDE,
-  HEAD_HALF_WIDTH,
-  releaseLoad,
-  type Stroke,
-  TINE_SPACING,
-} from "./raking";
 import { createHeightTexture, createRestingGrains, createSandSurface } from "./sand";
+import { createToolkit } from "./toolkit";
+import { createBoard } from "./tools/board";
+import { createSandTool, type SandContext } from "./tools/hand";
+import { createRake, GROOVE_AMPLITUDE, TINE_SPACING } from "./tools/rake";
+import { createStick } from "./tools/stick";
+import { createTurntable } from "./tools/turntable";
+import { createTray } from "./tray";
 
 export interface SandboxOptions {
   maxPixelRatio?: number;
@@ -29,14 +26,16 @@ const GRID = 384;
 const INNER = 1;
 const SAND_LEVEL = 0.03;
 const FRAME = { inner: INNER, boardWidth: 0.08, bottom: -0.02, top: 0.066, bevel: 0.012 };
+const OUTER = INNER / 2 + FRAME.boardWidth;
 // A hair off 45° so the near corner reads as slightly turned, not mechanical.
 const BOX_YAW = Math.PI / 4 - 0.05;
 const CAMERA_ELEVATION = (40 * Math.PI) / 180;
 const CAMERA_FOV = 28;
 const FILL = 0.74;
 const PARALLAX = (3 * Math.PI) / 180;
-const LIFT_HEIGHT = 0.075;
-const MAX_HEAD_SPEED = 1.6;
+// Below this aspect the tray moves from beside the box to in front of it.
+const PORTRAIT = 0.85;
+const PORTRAIT_FILL = 0.9;
 
 export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = {}): Sandbox {
   const renderer = new THREE.WebGLRenderer({
@@ -68,10 +67,10 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
   sun.position.set(-1.7, 1.75, -1.25);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -1.3;
-  sun.shadow.camera.right = 1.3;
-  sun.shadow.camera.top = 1.3;
-  sun.shadow.camera.bottom = -1.3;
+  sun.shadow.camera.left = -1.7;
+  sun.shadow.camera.right = 1.7;
+  sun.shadow.camera.top = 1.7;
+  sun.shadow.camera.bottom = -1.7;
   sun.shadow.camera.near = 0.5;
   sun.shadow.camera.far = 5;
   sun.shadow.radius = 7;
@@ -123,18 +122,12 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
   const flying = createFlyingSand(field, 2500);
   box.add(flying.mesh);
 
-  const rake = createRake();
-  box.add(rake.group);
   const groundAt = (x: number, z: number) => {
     const half = INNER / 2;
     if (Math.abs(x) <= half && Math.abs(z) <= half) return field.sample(x, z);
-    if (Math.abs(x) <= half + FRAME.boardWidth && Math.abs(z) <= half + FRAME.boardWidth) {
-      return FRAME.top;
-    }
+    if (Math.abs(x) <= OUTER && Math.abs(z) <= OUTER) return FRAME.top;
     return FRAME.bottom;
   };
-  const pose: RakePose = { x: -0.2, z: 0.25, heading: 2.13, lift: 0, pitch: 0 };
-  pose.pitch = rake.restPitch(pose.x, pose.z, pose.heading, groundAt);
 
   const reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   let reducedMotion = reducedQuery.matches;
@@ -143,17 +136,64 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
   };
   reducedQuery.addEventListener("change", onReducedChange);
 
+  // --- Tools --------------------------------------------------------------
+  const tray = createTray(FRAME.bottom);
+  scene.add(tray.group);
+  const sandContext: SandContext = {
+    field,
+    box,
+    inner: INNER,
+    sandLevel: SAND_LEVEL,
+    groundAt,
+    kick: (x, z, dirX, dirZ, volume, speed) =>
+      reducedMotion ? 0 : flying.kick(x, z, dirX, dirZ, volume, speed),
+  };
+  // Inner row, nearest the box: stick, turntable, board; the rake lies along the outer row.
+  const turntable = createTurntable({ x: 0.06, z: -0.095 }, {
+    tray: tray.group,
+    reducedMotion: () => reducedMotion,
+  });
+  const tools = [
+    createSandTool("rake", createRake({ x: -0.39, z: 0.065, heading: Math.PI / 2 }), sandContext),
+    createSandTool("stick", createStick({ x: -0.42, z: -0.1, heading: Math.PI / 2 }), sandContext),
+    turntable,
+    createSandTool("board", createBoard({ x: 0.33, z: -0.095, heading: 0 }), sandContext),
+  ];
+  for (const tool of tools) scene.add(tool.object);
+  const toolkit = createToolkit({
+    canvas,
+    camera,
+    box,
+    tray,
+    tools,
+    surfaceAt: (x, z) => {
+      const lim = INNER / 2;
+      return field.sample(Math.max(-lim, Math.min(lim, x)), Math.max(-lim, Math.min(lim, z)));
+    },
+    outer: OUTER,
+    reducedMotion: () => reducedMotion,
+  });
+
   // --- Camera framing -----------------------------------------------------
   let viewW = 1;
   let viewH = 1;
   const target = new THREE.Vector3();
   let distance = 3;
   const parallax = { x: 0, y: 0, tx: 0, ty: 0 };
-  const boundsCorners: THREE.Vector3[] = [];
-  const outer = INNER / 2 + FRAME.boardWidth;
-  for (const x of [-outer, outer])
-    for (const z of [-outer, outer])
-      for (const y of [FRAME.bottom, FRAME.top]) boundsCorners.push(new THREE.Vector3(x, y, z));
+  const onPointerMove = (e: PointerEvent) => {
+    const rect = canvas.getBoundingClientRect();
+    parallax.tx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    parallax.ty = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+  };
+  canvas.addEventListener("pointermove", onPointerMove);
+  // Framed at the home yaw: a turned box only ever sweeps inside the diamond's
+  // left, right, near and far extremes.
+  const homeBox = new THREE.Matrix4().makeRotationY(BOX_YAW);
+  const boxCorners: THREE.Vector3[] = [];
+  for (const x of [-OUTER, OUTER])
+    for (const z of [-OUTER, OUTER])
+      for (const y of [FRAME.bottom, FRAME.top])
+        boxCorners.push(new THREE.Vector3(x, y, z).applyMatrix4(homeBox));
 
   const placeCamera = (az: number, el: number) => {
     camera.position.set(
@@ -165,236 +205,46 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     camera.updateMatrixWorld();
   };
 
+  // The camera always looks at the box from straight in front; the tray is
+  // brought into view with a lens shift rather than by moving the camera, which
+  // would show the box from an angle and skew its diamond.
   const fitCamera = () => {
     camera.aspect = viewW / viewH;
-    camera.updateProjectionMatrix();
-    box.updateMatrixWorld();
+    camera.clearViewOffset();
+    tray.layout(viewW / viewH < PORTRAIT, BOX_YAW);
+    const trayCorners = tray.bounds();
     target.set(0, 0, 0);
     distance = 3;
     const p = new THREE.Vector3();
-    const right = new THREE.Vector3();
-    const up = new THREE.Vector3();
     const short = Math.min(viewW, viewH);
-    for (let iter = 0; iter < 8; iter++) {
-      placeCamera(0, CAMERA_ELEVATION);
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minY = Infinity;
-      let maxY = -Infinity;
-      for (const c of boundsCorners) {
-        p.copy(c).applyMatrix4(box.matrixWorld).project(camera);
-        minX = Math.min(minX, p.x);
-        maxX = Math.max(maxX, p.x);
-        minY = Math.min(minY, p.y);
-        maxY = Math.max(maxY, p.y);
+    const extent = (points: THREE.Vector3[], into: number[]) => {
+      for (const c of points) {
+        p.copy(c).project(camera);
+        into[0] = Math.min(into[0], p.x);
+        into[1] = Math.max(into[1], p.x);
+        into[2] = Math.min(into[2], p.y);
+        into[3] = Math.max(into[3], p.y);
       }
-      const halfH = Math.tan((CAMERA_FOV * Math.PI) / 360) * distance;
-      const halfW = halfH * camera.aspect;
-      right.setFromMatrixColumn(camera.matrixWorld, 0);
-      up.setFromMatrixColumn(camera.matrixWorld, 1);
-      target.addScaledVector(right, ((minX + maxX) / 2) * halfW);
-      target.addScaledVector(up, ((minY + maxY) / 2) * halfH);
-      const widthPx = ((maxX - minX) / 2) * viewW;
-      const heightPx = ((maxY - minY) / 2) * viewH;
-      const scale = Math.max(
-        Math.max(widthPx, heightPx) / (FILL * short),
-        widthPx / (0.92 * viewW),
-        heightPx / (0.88 * viewH),
-      );
-      distance *= scale;
-    }
-  };
-
-  // --- Interaction --------------------------------------------------------
-  const raycaster = new THREE.Raycaster();
-  const ndc = new THREE.Vector2();
-  const inverseBox = new THREE.Matrix4();
-  const localRay = new THREE.Ray();
-  let pointerId: number | null = null;
-  let pointerTarget: { x: number; z: number } | null = null;
-  let phase: "rest" | "approach" | "raking" | "release" = "rest";
-  let stroke: Stroke | null = null;
-
-  const pointerToSand = (clientX: number, clientY: number) => {
-    const rect = canvas.getBoundingClientRect();
-    ndc.set(
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1,
-    );
-    raycaster.setFromCamera(ndc, camera);
-    inverseBox.copy(box.matrixWorld).invert();
-    localRay.copy(raycaster.ray).applyMatrix4(inverseBox);
-    if (localRay.direction.y > -1e-4) return null;
-    let y = SAND_LEVEL;
-    let x = 0;
-    let z = 0;
-    for (let i = 0; i < 3; i++) {
-      const t = (y - localRay.origin.y) / localRay.direction.y;
-      x = localRay.origin.x + localRay.direction.x * t;
-      z = localRay.origin.z + localRay.direction.z * t;
-      const lim = INNER / 2;
-      y = field.sample(Math.max(-lim, Math.min(lim, x)), Math.max(-lim, Math.min(lim, z)));
-    }
-    return { x, z };
-  };
-
-  const onPointerDown = (e: PointerEvent) => {
-    if (pointerId !== null || !e.isPrimary) return;
-    const hit = pointerToSand(e.clientX, e.clientY);
-    if (!hit) return;
-    pointerId = e.pointerId;
-    canvas.setPointerCapture(e.pointerId);
-    pointerTarget = clampHead(hit.x, hit.z, pose.heading);
-    phase = "approach";
-    e.preventDefault();
-  };
-
-  const onPointerMove = (e: PointerEvent) => {
-    const rect = canvas.getBoundingClientRect();
-    parallax.tx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    parallax.ty = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-    if (e.pointerId !== pointerId) return;
-    const hit = pointerToSand(e.clientX, e.clientY);
-    if (hit) pointerTarget = { x: hit.x, z: hit.z };
-  };
-
-  const onPointerUp = (e: PointerEvent) => {
-    if (e.pointerId !== pointerId) return;
-    pointerId = null;
-    if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-    if (stroke) {
-      releaseLoad(field, stroke, pose.x, pose.z, Math.sin(pose.heading), Math.cos(pose.heading));
-      stroke = null;
-    }
-    phase = "release";
-  };
-
-  canvas.addEventListener("pointerdown", onPointerDown);
-  canvas.addEventListener("pointermove", onPointerMove);
-  canvas.addEventListener("pointerup", onPointerUp);
-  canvas.addEventListener("pointercancel", onPointerUp);
-
-  // Keeps both head ends and the bar inside the frame for the given heading;
-  // `reach` is how far the head extends ahead of the tines, which grows once
-  // the rake is tipped over towards its handle.
-  const clampHead = (x: number, z: number, heading: number, reach = 0.014) => {
-    const dx = Math.sin(heading);
-    const dz = Math.cos(heading);
-    const margin = INNER / 2 - 0.008;
-    const across = HEAD_HALF_WIDTH + 0.01;
-    const depth = (reach + 0.014) / 2;
-    const shift = (reach - 0.014) / 2;
-    const ex = Math.abs(dz) * across + Math.abs(dx) * depth;
-    const ez = Math.abs(dx) * across + Math.abs(dz) * depth;
-    const cx = dx * shift;
-    const cz = dz * shift;
-    return {
-      x: Math.max(-margin + ex, Math.min(margin - ex, x + cx)) - cx,
-      z: Math.max(-margin + ez, Math.min(margin - ez, z + cz)) - cz,
+      return into;
     };
-  };
-
-  let headSpeed = 0;
-  const kick = (x: number, z: number, dirX: number, dirZ: number, volume: number) =>
-    reducedMotion ? 0 : flying.kick(x, z, dirX, dirZ, volume, headSpeed);
-
-  const advanceRake = (dt: number) => {
-    const ease = (rate: number) => 1 - Math.exp(-dt * rate);
-    if (phase === "approach" && pointerTarget) {
-      const goal = clampHead(pointerTarget.x, pointerTarget.z, pose.heading);
-      const dist = Math.hypot(goal.x - pose.x, goal.z - pose.z);
-      pose.pitch += (0 - pose.pitch) * ease(10);
-      const lifted = pose.pitch < 0.3 ? LIFT_HEIGHT : pose.lift;
-      const near = dist < 0.012 && pose.pitch < 0.04;
-      pose.lift += ((near ? 0 : lifted) - pose.lift) * ease(near ? 16 : 9);
-      if (pose.lift > LIFT_HEIGHT * 0.5 || near) {
-        const step = Math.min(dist, 2.2 * dt);
-        if (dist > 1e-5) {
-          pose.x += ((goal.x - pose.x) / dist) * step;
-          pose.z += ((goal.z - pose.z) / dist) * step;
-        }
-      }
-      if (near && pose.lift < 0.0015) {
-        pose.lift = 0;
-        pose.pitch = 0;
-        phase = "raking";
-        stroke = createStroke(field, pose.x, pose.z);
-      }
-      return;
-    }
-    if (phase === "raking" && pointerTarget && stroke) {
-      const wantX = pose.x + (pointerTarget.x - pose.x) * ease(14);
-      const wantZ = pose.z + (pointerTarget.z - pose.z) * ease(14);
-      let mx = wantX - pose.x;
-      let mz = wantZ - pose.z;
-      let move = Math.hypot(mx, mz);
-      const maxMove = MAX_HEAD_SPEED * dt;
-      if (move > maxMove) {
-        mx *= maxMove / move;
-        mz *= maxMove / move;
-        move = maxMove;
-      }
-      headSpeed = move / Math.max(dt, 1e-4);
-      let heading = pose.heading;
-      if (move > 1e-5) {
-        const desired = Math.atan2(mx, mz);
-        let delta = desired - heading;
-        delta = Math.atan2(Math.sin(delta), Math.cos(delta));
-        heading += delta * Math.min(1, ease(9) * Math.min(1, move / (0.6 * field.cell)));
-      }
-      const turn = Math.atan2(Math.sin(heading - pose.heading), Math.cos(heading - pose.heading));
-      const goal = clampHead(pose.x + mx, pose.z + mz, heading);
-      const travel = Math.hypot(goal.x - pose.x, goal.z - pose.z);
-      const steps = Math.ceil(
-        Math.max(travel / (0.6 * field.cell), (Math.abs(turn) * HEAD_HALF_WIDTH) / (0.6 * field.cell)),
+    let all = [0, 0, 0, 0];
+    for (let iter = 0; iter < 10; iter++) {
+      placeCamera(0, CAMERA_ELEVATION);
+      const boxExt = extent(boxCorners, [Infinity, -Infinity, Infinity, -Infinity]);
+      all = extent(trayCorners, [...boxExt]);
+      const boxPx = Math.max(((boxExt[1] - boxExt[0]) / 2) * viewW, ((boxExt[3] - boxExt[2]) / 2) * viewH);
+      // A tall phone has room below the box for the tray, so the box can take
+      // nearly the full width.
+      const fill = viewW / viewH < PORTRAIT ? PORTRAIT_FILL : FILL;
+      distance *= Math.max(
+        boxPx / (fill * short),
+        (all[1] - all[0]) / 2 / 0.92,
+        (all[3] - all[2]) / 2 / 0.9,
       );
-      const sx = pose.x;
-      const sz = pose.z;
-      const sh = pose.heading;
-      for (let s = 1; s <= steps; s++) {
-        const t = s / steps;
-        const h = sh + turn * t;
-        carveStep(
-          field,
-          stroke,
-          SAND_LEVEL,
-          sx + (goal.x - sx) * t,
-          sz + (goal.z - sz) * t,
-          Math.sin(h),
-          Math.cos(h),
-          kick,
-        );
-      }
-      pose.x = goal.x;
-      pose.z = goal.z;
-      pose.heading = sh + turn;
-      return;
     }
-    if (phase === "release" || phase === "rest") {
-      // A lying handle has little height to clear the frame, so swing it
-      // towards the far corner, the longest run of open sand.
-      let aligned = true;
-      const endX = pose.x + Math.sin(pose.heading) * HANDLE_REACH;
-      const endZ = pose.z + Math.cos(pose.heading) * HANDLE_REACH;
-      const limit = INNER / 2 - 0.02;
-      if (Math.abs(endX) > limit || Math.abs(endZ) > limit) {
-        const cornerX = (pose.x > 0 ? -1 : 1) * limit;
-        const cornerZ = (pose.z > 0 ? -1 : 1) * limit;
-        const inward = Math.atan2(cornerX - pose.x, cornerZ - pose.z);
-        const delta = Math.atan2(Math.sin(inward - pose.heading), Math.cos(inward - pose.heading));
-        aligned = Math.abs(delta) < 0.01;
-        pose.heading += delta * ease(4);
-      }
-      const clamped = clampHead(pose.x, pose.z, pose.heading, HEAD_REST_REACH);
-      pose.x += (clamped.x - pose.x) * ease(8);
-      pose.z += (clamped.z - pose.z) * ease(8);
-      pose.lift += (0 - pose.lift) * ease(10);
-      // The rest pitch shrinks at once when the handle swings onto the frame
-      // top; follow it immediately rather than easing through the board.
-      const rest = rake.restPitch(pose.x, pose.z, pose.heading, groundAt);
-      pose.pitch = Math.min(pose.pitch + (rest - pose.pitch) * ease(5), rest);
-      if (rest - pose.pitch < 0.002 && aligned) phase = "rest";
-    }
+    const shiftX = ((all[0] + all[1]) / 2) * (viewW / 2);
+    const shiftY = -((all[2] + all[3]) / 2) * (viewH / 2);
+    camera.setViewOffset(viewW, viewH, shiftX, shiftY, viewW, viewH);
   };
 
   // --- Loop -------------------------------------------------------------
@@ -406,7 +256,9 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     const dt = Math.min((now - last) / 1000, 1 / 30);
     last = now;
 
-    advanceRake(dt);
+    toolkit.update(dt);
+    box.rotation.y = BOX_YAW + turntable.angle();
+    box.updateMatrixWorld();
     if (reducedMotion) {
       flying.flush();
       field.settle(1, 60);
@@ -415,15 +267,16 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
       field.settle(0.45, 2);
     }
     if (field.consumeChanged()) heightTexture.needsUpdate = true;
-    rake.apply(pose, groundAt);
+    toolkit.place(dt);
 
-    const follow = reducedMotion ? 0 : 1 - Math.exp(-dt * 3);
+    // Parallax would fight the turn the hand is making, so it rests meanwhile.
+    const still = reducedMotion || turntable.isTurning();
+    const follow = 1 - Math.exp(-dt * (still ? 6 : 3));
+    parallax.x += ((still ? 0 : parallax.tx) - parallax.x) * follow;
+    parallax.y += ((still ? 0 : parallax.ty) - parallax.y) * follow;
     if (reducedMotion) {
       parallax.x = 0;
       parallax.y = 0;
-    } else {
-      parallax.x += (parallax.tx - parallax.x) * follow;
-      parallax.y += (parallax.ty - parallax.y) * follow;
     }
     placeCamera(-parallax.x * PARALLAX, CAMERA_ELEVATION + parallax.y * PARALLAX * 0.6);
     renderer.render(scene, camera);
@@ -442,14 +295,13 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
   const dispose = () => {
     cancelAnimationFrame(raf);
     reducedQuery.removeEventListener("change", onReducedChange);
-    canvas.removeEventListener("pointerdown", onPointerDown);
     canvas.removeEventListener("pointermove", onPointerMove);
-    canvas.removeEventListener("pointerup", onPointerUp);
-    canvas.removeEventListener("pointercancel", onPointerUp);
+    toolkit.dispose();
+    for (const tool of tools) tool.dispose();
+    tray.dispose();
     sand.dispose();
     grains.dispose();
     flying.dispose();
-    rake.dispose();
     frame.dispose();
     heightTexture.dispose();
     contactTexture.dispose();
