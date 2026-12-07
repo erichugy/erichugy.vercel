@@ -3,6 +3,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 
 import { createFrame } from "./frame";
 import { createHeightField, rakeParallelLines } from "./heightField";
+import { createSpring, stepSpring } from "./motion";
 import { createFlyingSand } from "./particles";
 import { createHeightTexture, createRestingGrains, createSandSurface } from "./sand";
 import { createToolkit } from "./toolkit";
@@ -36,6 +37,7 @@ const PARALLAX = (3 * Math.PI) / 180;
 // Below this aspect the tray moves from beside the box to in front of it.
 const PORTRAIT = 0.85;
 const PORTRAIT_FILL = 0.9;
+const FRAMING_OMEGA = 6;
 
 export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = {}): Sandbox {
   const renderer = new THREE.WebGLRenderer({
@@ -148,16 +150,18 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     kick: (x, z, dirX, dirZ, volume, speed) =>
       reducedMotion ? 0 : flying.kick(x, z, dirX, dirZ, volume, speed),
   };
-  // Inner row, nearest the box: stick, turntable, board; the rake lies along the outer row.
-  const turntable = createTurntable({ x: 0.06, z: -0.095 }, {
+  // Laid across the strip one above the other, all at the same slight slant
+  // so the rake fits a narrow strip; the turntable sits apart at the near end.
+  const slant = 0.18;
+  const turntable = createTurntable({ x: 0, z: 0.53 }, {
     tray: tray.group,
     reducedMotion: () => reducedMotion,
   });
   const tools = [
-    createSandTool("rake", createRake({ x: -0.39, z: 0.065, heading: Math.PI / 2 }), sandContext),
-    createSandTool("stick", createStick({ x: -0.42, z: -0.1, heading: Math.PI / 2 }), sandContext),
+    createSandTool("rake", createRake({ x: -0.215, z: -0.47, heading: Math.PI / 2 + slant }), sandContext),
+    createSandTool("stick", createStick({ x: -0.175, z: -0.13, heading: Math.PI / 2 + slant }), sandContext),
+    createSandTool("board", createBoard({ x: 0, z: 0.14, heading: slant }), sandContext),
     turntable,
-    createSandTool("board", createBoard({ x: 0.33, z: -0.095, heading: 0 }), sandContext),
   ];
   for (const tool of tools) scene.add(tool.object);
   const toolkit = createToolkit({
@@ -166,10 +170,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     box,
     tray,
     tools,
-    surfaceAt: (x, z) => {
-      const lim = INNER / 2;
-      return field.sample(Math.max(-lim, Math.min(lim, x)), Math.max(-lim, Math.min(lim, z)));
-    },
+    sandLevel: SAND_LEVEL,
     outer: OUTER,
     reducedMotion: () => reducedMotion,
   });
@@ -178,8 +179,13 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
   let viewW = 1;
   let viewH = 1;
   const target = new THREE.Vector3();
-  let distance = 3;
-  const parallax = { x: 0, y: 0, tx: 0, ty: 0 };
+  // Framing eases to each new fit rather than cutting, so a resize or a turn
+  // of the phone never jumps the scene mid-stroke. Shifts are in view widths
+  // and heights, so they stay put while the canvas changes size under them.
+  const framing = { distance: createSpring(3), shiftX: createSpring(), shiftY: createSpring() };
+  const framingGoal = { distance: 3, shiftX: 0, shiftY: 0 };
+  let framed = false;
+  const parallax = { x: createSpring(), y: createSpring(), weight: createSpring(reducedMotion ? 0 : 1), tx: 0, ty: 0 };
   const onPointerMove = (e: PointerEvent) => {
     const rect = canvas.getBoundingClientRect();
     parallax.tx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -195,7 +201,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
       for (const y of [FRAME.bottom, FRAME.top])
         boxCorners.push(new THREE.Vector3(x, y, z).applyMatrix4(homeBox));
 
-  const placeCamera = (az: number, el: number) => {
+  const placeCamera = (distance: number, az: number, el: number) => {
     camera.position.set(
       target.x + Math.sin(az) * Math.cos(el) * distance,
       target.y + Math.sin(el) * distance,
@@ -205,16 +211,25 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     camera.updateMatrixWorld();
   };
 
+  const applyCamera = () => {
+    const tilt = parallax.weight.value * PARALLAX;
+    placeCamera(
+      framing.distance.value,
+      -parallax.x.value * tilt,
+      CAMERA_ELEVATION + parallax.y.value * tilt * 0.6,
+    );
+    camera.setViewOffset(viewW, viewH, framing.shiftX.value * viewW, framing.shiftY.value * viewH, viewW, viewH);
+  };
+
   // The camera always looks at the box from straight in front; the tray is
   // brought into view with a lens shift rather than by moving the camera, which
   // would show the box from an angle and skew its diamond.
   const fitCamera = () => {
     camera.aspect = viewW / viewH;
     camera.clearViewOffset();
-    tray.layout(viewW / viewH < PORTRAIT, BOX_YAW);
-    const trayCorners = tray.bounds();
+    const portrait = viewW / viewH < PORTRAIT;
     target.set(0, 0, 0);
-    distance = 3;
+    let distance = 3;
     const p = new THREE.Vector3();
     const short = Math.min(viewW, viewH);
     const extent = (points: THREE.Vector3[], into: number[]) => {
@@ -229,22 +244,32 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     };
     let all = [0, 0, 0, 0];
     for (let iter = 0; iter < 10; iter++) {
-      placeCamera(0, CAMERA_ELEVATION);
+      placeCamera(distance, 0, CAMERA_ELEVATION);
+      tray.layout(portrait, distance, CAMERA_ELEVATION);
+      const trayCorners = tray.bounds();
       const boxExt = extent(boxCorners, [Infinity, -Infinity, Infinity, -Infinity]);
       all = extent(trayCorners, [...boxExt]);
       const boxPx = Math.max(((boxExt[1] - boxExt[0]) / 2) * viewW, ((boxExt[3] - boxExt[2]) / 2) * viewH);
       // A tall phone has room below the box for the tray, so the box can take
       // nearly the full width.
-      const fill = viewW / viewH < PORTRAIT ? PORTRAIT_FILL : FILL;
+      const fill = portrait ? PORTRAIT_FILL : FILL;
       distance *= Math.max(
         boxPx / (fill * short),
         (all[1] - all[0]) / 2 / 0.92,
         (all[3] - all[2]) / 2 / 0.9,
       );
     }
-    const shiftX = ((all[0] + all[1]) / 2) * (viewW / 2);
-    const shiftY = -((all[2] + all[3]) / 2) * (viewH / 2);
-    camera.setViewOffset(viewW, viewH, shiftX, shiftY, viewW, viewH);
+    framingGoal.distance = distance;
+    framingGoal.shiftX = (all[0] + all[1]) / 4;
+    framingGoal.shiftY = -(all[2] + all[3]) / 4;
+    if (!framed) {
+      tray.snap();
+      framing.distance.value = framingGoal.distance;
+      framing.shiftX.value = framingGoal.shiftX;
+      framing.shiftY.value = framingGoal.shiftY;
+      framed = true;
+    }
+    applyCamera();
   };
 
   // --- Loop -------------------------------------------------------------
@@ -253,7 +278,9 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
 
   const frameTick = (now: number) => {
     raf = requestAnimationFrame(frameTick);
-    const dt = Math.min((now - last) / 1000, 1 / 30);
+    // Capped so a long frame or a return from a background tab moves
+    // everything one short step, never a leap.
+    const dt = Math.min(Math.max((now - last) / 1000, 0), 1 / 30);
     last = now;
 
     toolkit.update(dt);
@@ -269,16 +296,14 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     if (field.consumeChanged()) heightTexture.needsUpdate = true;
     toolkit.place(dt);
 
-    // Parallax would fight the turn the hand is making, so it rests meanwhile.
-    const still = reducedMotion || turntable.isTurning();
-    const follow = 1 - Math.exp(-dt * (still ? 6 : 3));
-    parallax.x += ((still ? 0 : parallax.tx) - parallax.x) * follow;
-    parallax.y += ((still ? 0 : parallax.ty) - parallax.y) * follow;
-    if (reducedMotion) {
-      parallax.x = 0;
-      parallax.y = 0;
-    }
-    placeCamera(-parallax.x * PARALLAX, CAMERA_ELEVATION + parallax.y * PARALLAX * 0.6);
+    stepSpring(framing.distance, framingGoal.distance, FRAMING_OMEGA, dt);
+    stepSpring(framing.shiftX, framingGoal.shiftX, FRAMING_OMEGA, dt);
+    stepSpring(framing.shiftY, framingGoal.shiftY, FRAMING_OMEGA, dt);
+    // Parallax would fight the turn the hand is making, so it fades out meanwhile.
+    stepSpring(parallax.weight, reducedMotion || turntable.isTurning() ? 0 : 1, 5, dt);
+    stepSpring(parallax.x, parallax.tx, 3, dt);
+    stepSpring(parallax.y, parallax.ty, 3, dt);
+    applyCamera();
     renderer.render(scene, camera);
   };
 

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 
+import { createSpring, stepSpring } from "../motion";
 import { createWoodTexture } from "../wood";
 import type { Tool } from "./types";
 
@@ -15,6 +16,11 @@ const HELD_RISE = 0.03;
 const TURN_PER_WIDTH = Math.PI * 1.25;
 const FRICTION = 3.2;
 const SNAP_WINDOW = 0.07;
+// The box trails the hand's turn by a few hundredths of a second, which
+// irons out uneven pointer events without feeling slow.
+const FOLLOW_OMEGA = 24;
+const SNAP_OMEGA = 5;
+const REDUCED_SNAP_OMEGA = 14;
 
 export interface Turntable extends Tool {
   /** How far the box has been turned from its home view, in radians. */
@@ -79,40 +85,44 @@ export function createTurntable(
   add(top, new THREE.CylinderGeometry(KNOB_RADIUS * 0.85, KNOB_RADIUS, KNOB_HEIGHT, 20), lacquer, KNOB_OFFSET, knobY + KNOB_HEIGHT / 2);
   add(top, new THREE.SphereGeometry(KNOB_RADIUS * 0.85, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), lacquer, KNOB_OFFSET, knobY + KNOB_HEIGHT);
 
-  let angle = 0;
-  let velocity = 0;
-  let dragging = false;
+  // `goal` is where the hand and the box's momentum put the box; `shown` eases after it.
+  const goal = createSpring();
+  const shown = createSpring();
+  let mode: "rest" | "drag" | "coast" | "snap" = "rest";
   let pending = 0;
   let lastX = 0;
-  let snapping = false;
 
   const restMatrix = (out: THREE.Matrix4) => out.makeTranslation(rest.x, 0, rest.z);
   const rise = new THREE.Matrix4().makeTranslation(0, HELD_RISE, 0);
 
   const update = (dt: number) => {
-    if (dragging) {
+    if (dt <= 0) return;
+    const home = Math.round(goal.value / (Math.PI * 2)) * Math.PI * 2;
+    if (mode === "drag") {
       // Smoothed so the release keeps the drag's recent speed, not one frame's.
-      const instant = pending / Math.max(dt, 1e-4);
-      velocity += (instant - velocity) * (1 - Math.exp(-dt * 14));
+      const instant = pending / dt;
+      goal.velocity += (instant - goal.velocity) * (1 - Math.exp(-dt * 14));
       pending = 0;
-    } else {
-      angle += velocity * dt;
-      velocity *= Math.exp(-dt * FRICTION);
-      const home = Math.round(angle / (Math.PI * 2)) * Math.PI * 2;
-      if (Math.abs(velocity) < 0.12 && Math.abs(angle - home) < SNAP_WINDOW) snapping = true;
-      if (snapping) {
-        velocity = 0;
-        const rate = ctx.reducedMotion() ? 40 : 4.5;
-        angle += (home - angle) * (1 - Math.exp(-dt * rate));
-        if (Math.abs(home - angle) < 1e-4) {
-          angle = home;
-          snapping = false;
-        }
-      } else if (Math.abs(velocity) < 1e-3) {
-        velocity = 0;
+    } else if (mode === "coast") {
+      goal.value += goal.velocity * dt;
+      goal.velocity *= Math.exp(-dt * FRICTION);
+      if (Math.abs(goal.velocity) < 0.12 && Math.abs(goal.value - home) < SNAP_WINDOW) mode = "snap";
+      else if (Math.abs(goal.velocity) < 1e-3) {
+        goal.velocity = 0;
+        mode = "rest";
       }
     }
-    top.rotation.y = angle;
+    if (mode === "snap") {
+      // A spring from the current speed, so momentum flows into the snap.
+      stepSpring(goal, home, ctx.reducedMotion() ? REDUCED_SNAP_OMEGA : SNAP_OMEGA, dt);
+      if (Math.abs(goal.value - home) < 1e-4 && Math.abs(goal.velocity) < 1e-3) {
+        goal.value = home;
+        goal.velocity = 0;
+        mode = "rest";
+      }
+    }
+    stepSpring(shown, goal.value, FOLLOW_OMEGA, dt);
+    top.rotation.y = shown.value;
   };
 
   return {
@@ -123,34 +133,33 @@ export function createTurntable(
     heldMatrix: (out) => restMatrix(out).premultiply(ctx.tray.matrixWorld).multiply(rise),
     pickUp: () => {},
     putDown: () => {
-      dragging = false;
+      if (mode === "drag") mode = "coast";
     },
     accepts: () => true,
     press: (p) => {
-      dragging = true;
-      snapping = false;
-      velocity = 0;
+      mode = "drag";
+      goal.velocity = 0;
       pending = 0;
       lastX = p.clientX;
     },
     move: (p) => {
-      if (!dragging) return;
+      if (mode !== "drag") return;
       const delta = ((p.clientX - lastX) / Math.max(p.width, 1)) * TURN_PER_WIDTH;
       lastX = p.clientX;
-      angle += delta;
+      goal.value += delta;
       pending += delta;
     },
     release: () => {
-      dragging = false;
-      if (ctx.reducedMotion()) velocity = 0;
+      if (mode !== "drag") return;
+      mode = "coast";
+      if (ctx.reducedMotion()) goal.velocity = 0;
     },
     update,
     doubleTap: () => {
-      dragging = false;
-      snapping = true;
+      mode = "snap";
     },
-    angle: () => angle,
-    isTurning: () => dragging || snapping || velocity !== 0,
+    angle: () => shown.value,
+    isTurning: () => mode !== "rest" || Math.abs(shown.value - goal.value) > 1e-4,
     dispose: () => {
       for (const g of geometries) g.dispose();
       stone.dispose();

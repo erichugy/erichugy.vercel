@@ -1,4 +1,4 @@
-import type * as THREE from "three";
+import * as THREE from "three";
 
 import {
   type CarveShape,
@@ -9,6 +9,7 @@ import {
   type Stroke,
 } from "../carve";
 import type { HeightField } from "../heightField";
+import { createSpring, smootherstep, stepSpring } from "../motion";
 import type { PointerInfo, Tool } from "./types";
 
 /** Height of whatever would hold a tool up at (x, z): sand, the frame top, or the table. */
@@ -48,120 +49,291 @@ export interface SandContext {
 
 const MAX_CARVE_SPEED = 1.6;
 const MAX_HOVER_SPEED = 3.2;
-const MAX_LOWER_SPEED = 2.4;
+const HOVER_OMEGA = 40;
+const LIFT_OMEGA = 18;
+const LAND_OMEGA = 50;
+const ALONG_OMEGA = 22;
+// Distance over which the heading comes round to the way the tool travels;
+// turning by distance, not time, it can only swing while the tool moves.
+const TURN_LENGTH = 0.06;
+// How hard the hand brakes as it catches up with the end of the pointer's path.
+const BRAKE = 8;
+const GROUND_OMEGA = 30;
+const SOFT_EDGE = 0.04;
+// Below this the tines are already in the sand, so carving can begin.
+const LANDED_LIFT = 0.004;
+// After landing, the stroke opens up to the pointer over this long, so the
+// tool sets off from the press point rather than lurching after the pointer.
+const OPEN_TIME = 0.25;
+
+interface PathPoint {
+  x: number;
+  z: number;
+  /** Distance along the path from where the press began. */
+  s: number;
+}
+
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export function createSandTool(id: string, implement: Implement, ctx: SandContext): Tool {
   const { field } = ctx;
   const { shape } = implement;
   const pose: HandPose = { x: 0, z: 0, heading: 0, lift: implement.hoverLift };
-  let target: { x: number; z: number } | null = null;
-  let phase: "hover" | "lowering" | "carving" = "hover";
+  const vel = { x: 0, z: 0 };
+  // The hand chases an aim point that itself eases after the pointer, so
+  // even a pointer that jumps (leaving the window and coming back elsewhere)
+  // starts the tool moving gently rather than with a kick.
+  const aimX = createSpring();
+  const aimZ = createSpring();
+  // Height off the box floor of whatever holds the tool up, eased so the tool
+  // glides over the ripples of raked sand instead of chattering on them.
+  const ground = createSpring();
+  const scratch = new THREE.Matrix4();
+  const groundY = () => {
+    implement.handMatrix(pose, ctx.groundAt, ctx.box.rotation.y, scratch);
+    return scratch.elements[13] - pose.lift;
+  };
+  // Lift eases through a second spring too, so the tool sets off downwards
+  // or upwards gently instead of with a jolt.
+  const liftAim = createSpring(implement.hoverLift);
+  const lift = createSpring(implement.hoverLift);
+  const raise = (goal: number, omega: number, dt: number) => {
+    stepSpring(liftAim, goal, omega, dt);
+    stepSpring(lift, liftAim.value, omega, dt);
+  };
+  // The heading eases after an aim that eases after the direction of
+  // travel, so it swings round without a kick at either end.
+  const heading = { value: 0, aim: 0, goal: 0 };
+  let pointer: { x: number; z: number } | null = null;
+  // While pressed, the tool follows the pointer's own path from the press
+  // point, so the start of a fast stroke is carved too.
+  let path: PathPoint[] | null = null;
+  let seg = 0;
+  const along = createSpring();
+  let pressAt = 0;
+  let sinceLanding = 0;
   let stroke: Stroke | null = null;
-  let settling = false;
+  // Let go mid-stroke, the hand lifts off but follows through to where the
+  // pointer was let go, rather than cutting the corner from where it lags.
+  let lifting = false;
   let speed = 0;
   const kick: KickFn = (x, z, dx, dz, volume) => ctx.kick(x, z, dx, dz, volume, speed);
 
-  const clamp = (x: number, z: number, heading: number) => {
-    const dx = Math.abs(Math.sin(heading));
-    const dz = Math.abs(Math.cos(heading));
-    const { across, along } = implement.footprint;
-    const margin = ctx.inner / 2 - 0.008;
-    const ex = margin - (dz * across + dx * along);
-    const ez = margin - (dx * across + dz * along);
-    return { x: Math.max(-ex, Math.min(ex, x)), z: Math.max(-ez, Math.min(ez, z)) };
+  // Eases into the frame's limit rather than stopping dead on it, so a tool
+  // pushed against a wall slides along it without a kink in its path.
+  const soften = (v: number, limit: number) => {
+    const knee = limit - SOFT_EDGE;
+    const a = Math.abs(v);
+    if (a <= knee) return v;
+    return Math.sign(v) * (knee + SOFT_EDGE * (1 - Math.exp(-(a - knee) / SOFT_EDGE)));
+  };
+
+  // The footprint's reach from its centre whichever way it faces, so the
+  // limit stays put as the tool turns and never shoves it sideways.
+  const limit = ctx.inner / 2 - 0.008 - Math.hypot(implement.footprint.across, implement.footprint.along);
+  const clamp = (x: number, z: number) => ({ x: soften(x, limit), z: soften(z, limit) });
+
+  // Slope of the path arriving at point i, per unit of distance along it.
+  // Looking only backwards, it never changes as the pointer adds points, so
+  // the curve the tool is already on never shifts under it. The press point
+  // is the exception: the hand's approach to it says nothing of the stroke,
+  // so the stroke sets off along its own first leg.
+  const slope = (i: number) => {
+    if (!path || path.length < 2) return { x: 0, z: 0 };
+    const j = i <= 1 ? Math.min(2, path.length - 1) : i;
+    const b = path[j];
+    const a = path[j - 1];
+    const ds = b.s - a.s;
+    return ds > 1e-9 ? { x: (b.x - a.x) / ds, z: (b.z - a.z) / ds } : { x: 0, z: 0 };
+  };
+
+  // A smooth curve through the pointer's samples, so the tool's heading
+  // turns steadily rather than in a kink at every sample.
+  const pointAt = (s: number) => {
+    if (!path) return { x: pose.x, z: pose.z };
+    while (seg < path.length - 2 && path[seg + 1].s < s) seg++;
+    const a = path[seg];
+    if (seg + 1 >= path.length) return { x: a.x, z: a.z };
+    const b = path[seg + 1];
+    const l = b.s - a.s;
+    const u = l > 1e-9 ? Math.min(1, Math.max(0, (s - a.s) / l)) : 1;
+    const ta = slope(seg);
+    const tb = slope(seg + 1);
+    const u2 = u * u;
+    const u3 = u2 * u;
+    const h00 = 2 * u3 - 3 * u2 + 1;
+    const h10 = u3 - 2 * u2 + u;
+    const h01 = -2 * u3 + 3 * u2;
+    const h11 = u3 - u2;
+    return {
+      x: h00 * a.x + h10 * l * ta.x + h01 * b.x + h11 * l * tb.x,
+      z: h00 * a.z + h10 * l * ta.z + h01 * b.z + h11 * l * tb.z,
+    };
+  };
+
+  // Points are eased inside the frame as they come, so the distance along
+  // the path is the distance the tool itself travels.
+  const extend = (px: number, pz: number) => {
+    if (!path || lifting) return;
+    const { x, z } = clamp(px, pz);
+    const last = path[path.length - 1];
+    const d = Math.hypot(x - last.x, z - last.z);
+    if (d < 0.002) return;
+    path.push({ x, z, s: last.s + d });
+    // Points the tool has passed are dropped so a long stroke stays cheap;
+    // one stays, as the slope into the current one needs it.
+    if (seg > 64) {
+      path.splice(0, seg - 1);
+      seg = 1;
+    }
   };
 
   const aim = (p: PointerInfo) => {
-    if (p.local) target = { x: p.local.x, z: p.local.z };
+    if (!p.local) return;
+    pointer = { x: p.local.x, z: p.local.z };
+    extend(p.local.x, p.local.z);
   };
 
   const release = () => {
+    const landed = stroke !== null;
     if (stroke) {
       releaseLoad(field, stroke, shape, pose.x, pose.z, Math.sin(pose.heading), Math.cos(pose.heading));
       stroke = null;
     }
-    phase = "hover";
+    // Let go before landing, the hand is still gliding as it hovers, so it
+    // simply goes back to hovering.
+    if (path && !lifting && !landed) path = null;
+    if (path) lifting = true;
   };
 
-  const carve = (dt: number, ease: (rate: number) => number) => {
-    if (!target || !stroke) return;
-    const wantX = pose.x + (target.x - pose.x) * ease(14);
-    const wantZ = pose.z + (target.z - pose.z) * ease(14);
-    let mx = wantX - pose.x;
-    let mz = wantZ - pose.z;
-    let move = Math.hypot(mx, mz);
-    const maxMove = MAX_CARVE_SPEED * dt;
-    if (move > maxMove) {
-      mx *= maxMove / move;
-      mz *= maxMove / move;
-      move = maxMove;
-    }
-    speed = move / Math.max(dt, 1e-4);
-    let heading = pose.heading;
-    if (move > 1e-5) {
-      const desired = Math.atan2(mx, mz);
-      const delta = Math.atan2(Math.sin(desired - heading), Math.cos(desired - heading));
-      heading += delta * Math.min(1, ease(9) * Math.min(1, move / (0.6 * field.cell)));
-    }
-    const turn = Math.atan2(Math.sin(heading - pose.heading), Math.cos(heading - pose.heading));
-    const goal = clamp(pose.x + mx, pose.z + mz, heading);
-    const travel = Math.hypot(goal.x - pose.x, goal.z - pose.z);
+  const drop = () => {
+    release();
+    path = null;
+    lifting = false;
+  };
+
+  const carve = (fromX: number, fromZ: number, fromHeading: number) => {
+    if (!stroke) return;
+    const turn = Math.atan2(Math.sin(pose.heading - fromHeading), Math.cos(pose.heading - fromHeading));
+    const travel = Math.hypot(pose.x - fromX, pose.z - fromZ);
     const steps = Math.ceil(
       Math.max(travel / (0.6 * field.cell), (Math.abs(turn) * shape.halfWidth) / (0.6 * field.cell)),
     );
-    const sx = pose.x;
-    const sz = pose.z;
-    const sh = pose.heading;
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
-      const h = sh + turn * t;
+      const h = fromHeading + turn * t;
       carveStep(
         field,
         stroke,
         shape,
         ctx.sandLevel,
-        sx + (goal.x - sx) * t,
-        sz + (goal.z - sz) * t,
+        fromX + (pose.x - fromX) * t,
+        fromZ + (pose.z - fromZ) * t,
         Math.sin(h),
         Math.cos(h),
         kick,
       );
     }
-    pose.x = goal.x;
-    pose.z = goal.z;
-    pose.heading = sh + turn;
+  };
+
+  // The hand's own glide after a point, the same whether it hovers after the
+  // pointer or comes down to where it was pressed.
+  const glide = (dt: number, goal: { x: number; z: number }) => {
+    let ex = goal.x - aimX.value;
+    let ez = goal.z - aimZ.value;
+    const reach = (2 * MAX_HOVER_SPEED) / HOVER_OMEGA;
+    const e = Math.hypot(ex, ez);
+    if (e > reach) {
+      ex *= reach / e;
+      ez *= reach / e;
+    }
+    stepSpring(aimX, aimX.value + ex, HOVER_OMEGA, dt);
+    stepSpring(aimZ, aimZ.value + ez, HOVER_OMEGA, dt);
+    const sx = { value: pose.x, velocity: vel.x };
+    const sz = { value: pose.z, velocity: vel.z };
+    stepSpring(sx, aimX.value, HOVER_OMEGA, dt);
+    stepSpring(sz, aimZ.value, HOVER_OMEGA, dt);
+    pose.x = sx.value;
+    pose.z = sz.value;
+  };
+
+  // Comes down on the press point, staying up while still gliding to it so
+  // it does not drag through the sand on the way there.
+  const land = (dt: number) => {
+    if (!path) return;
+    const at = path[1];
+    glide(dt, at);
+    const toGo = Math.hypot(at.x - pose.x, at.z - pose.z);
+    raise(implement.hoverLift * Math.min(1, toGo / 0.06), LAND_OMEGA, dt);
+    if (lift.value >= LANDED_LIFT || toGo > 0.001) return;
+    stroke = createStroke(field, shape, pose.x, pose.z);
+    sinceLanding = 0;
+    along.value = pressAt;
+    const leg = slope(1);
+    along.velocity = Math.max(0, vel.x * leg.x + vel.z * leg.z);
+  };
+
+  const followPath = (dt: number) => {
+    if (!path) return;
+    if (lifting) raise(implement.hoverLift, LIFT_OMEGA, dt);
+    if (stroke) sinceLanding += dt;
+    const end = path[path.length - 1].s;
+    const open = lifting ? 1 : smootherstep(sinceLanding / OPEN_TIME);
+    const goal = pressAt + (end - pressAt) * open;
+    // The pull is capped so the tool never outruns what it can carve.
+    const reach = (2 * MAX_CARVE_SPEED) / ALONG_OMEGA;
+    const from = along.value;
+    stepSpring(along, along.value + Math.max(-reach, Math.min(reach, goal - along.value)), ALONG_OMEGA, dt);
+    // Braking in time to stop on the pointer, never past it: running past
+    // and back would swing the heading round and carve a hook.
+    const cap = Math.sqrt(2 * BRAKE * Math.max(0, goal - from));
+    // A soft limit, so the hand eases into braking rather than snapping to it.
+    along.velocity = cap > 1e-6 ? cap * Math.tanh(Math.max(0, along.velocity) / cap) : 0;
+    along.value = Math.min(along.value, from + along.velocity * dt, end);
+    const at = pointAt(along.value);
+    pose.x = at.x;
+    pose.z = at.z;
+    if (lifting && end - along.value < 1e-4) drop();
   };
 
   const update = (dt: number) => {
-    if (!target) return;
-    const ease = (rate: number) => 1 - Math.exp(-dt * rate);
-    if (phase === "carving") {
-      carve(dt, ease);
-      return;
-    }
-    const goal = clamp(target.x, target.z, pose.heading);
-    const dist = Math.hypot(goal.x - pose.x, goal.z - pose.z);
-    let step: number;
-    if (phase === "hover") {
-      pose.lift += (implement.hoverLift - pose.lift) * ease(10);
-      step = Math.min(dist * ease(18), MAX_HOVER_SPEED * dt);
+    if (!pointer || dt <= 0) return;
+    const fromX = pose.x;
+    const fromZ = pose.z;
+    const fromHeading = heading.value;
+    if (path && !stroke && !lifting) land(dt);
+    else if (path) {
+      followPath(dt);
+      // Kept just ahead of the hand, where it would have to be to pull the
+      // hand along at its current speed, so letting go hands over smoothly.
+      const vx = (pose.x - fromX) / dt;
+      const vz = (pose.z - fromZ) / dt;
+      Object.assign(aimX, { value: pose.x + (2 * vx) / HOVER_OMEGA, velocity: vx });
+      Object.assign(aimZ, { value: pose.z + (2 * vz) / HOVER_OMEGA, velocity: vz });
     } else {
-      // Lowering: glide to the press point first, then set down, so a touch
-      // that lands away from the tool does not drag a furrow to it. Once over
-      // it, keep settling even if the pointer has already moved on.
-      if (dist < 0.03) settling = true;
-      pose.lift += ((settling ? 0 : implement.hoverLift) - pose.lift) * ease(settling ? 18 : 9);
-      step = Math.min(dist, MAX_LOWER_SPEED * dt);
-      if (settling && pose.lift < 0.0015) {
-        pose.lift = 0;
-        phase = "carving";
-        stroke = createStroke(field, shape, pose.x, pose.z);
-      }
+      raise(implement.hoverLift, LIFT_OMEGA, dt);
+      glide(dt, clamp(pointer.x, pointer.z));
     }
-    if (dist > 1e-5) {
-      pose.x += ((goal.x - pose.x) / dist) * step;
-      pose.z += ((goal.z - pose.z) / dist) * step;
+    const mx = pose.x - fromX;
+    const mz = pose.z - fromZ;
+    const move = Math.hypot(mx, mz);
+    vel.x = mx / dt;
+    vel.z = mz / dt;
+    speed = move / dt;
+    // The heading follows the stroke, and once the stroke ends it settles
+    // rather than stopping dead mid-swing.
+    if ((stroke || lifting) && move > 1e-5) heading.goal = Math.atan2(mx, mz);
+    // Stepped in short lengths, so a long frame turns it the same as many short ones.
+    const steps = Math.min(32, Math.ceil(move / (0.1 * TURN_LENGTH)));
+    const k = 1 - Math.exp(-move / steps / TURN_LENGTH);
+    for (let i = 0; i < steps; i++) {
+      heading.aim += wrap(heading.goal - heading.aim) * k;
+      heading.value += wrap(heading.aim - heading.value) * k;
     }
+    pose.heading = heading.value;
+    pose.lift = lift.value;
+    carve(fromX, fromZ, fromHeading);
+    stepSpring(ground, groundY(), GROUND_OMEGA, dt);
   };
 
   return {
@@ -171,23 +343,39 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
     restMatrix: (out) => implement.restMatrix(out),
     heldMatrix: (out) => {
       implement.handMatrix(pose, ctx.groundAt, ctx.box.rotation.y, out);
+      out.elements[13] = ground.value + pose.lift;
       out.premultiply(ctx.box.matrixWorld);
     },
     pickUp: (p) => {
-      release();
-      pose.heading = implement.carryHeading - ctx.box.rotation.y;
-      pose.lift = implement.hoverLift;
-      target = p.local ? { ...p.local } : { x: 0, z: 0 };
-      const start = clamp(target.x, target.z, pose.heading);
-      pose.x = start.x;
-      pose.z = start.z;
+      drop();
+      const carried = implement.carryHeading - ctx.box.rotation.y;
+      Object.assign(heading, { value: carried, aim: carried, goal: carried });
+      for (const spring of [lift, liftAim]) Object.assign(spring, { value: implement.hoverLift, velocity: 0 });
+      pointer = p.local ? { ...p.local } : { x: 0, z: 0 };
+      const start = clamp(pointer.x, pointer.z);
+      Object.assign(pose, start, { heading: heading.value, lift: lift.value });
+      vel.x = 0;
+      vel.z = 0;
+      Object.assign(aimX, { value: pose.x, velocity: 0 });
+      Object.assign(aimZ, { value: pose.z, velocity: 0 });
+      Object.assign(ground, { value: groundY(), velocity: 0 });
     },
-    putDown: release,
+    putDown: drop,
     accepts: (p) => p.inBox,
     press: (p) => {
-      aim(p);
-      phase = "lowering";
-      settling = false;
+      drop();
+      if (p.local) pointer = { x: p.local.x, z: p.local.z };
+      if (!pointer) return;
+      const target = clamp(pointer.x, pointer.z);
+      const d = Math.hypot(target.x - pose.x, target.z - pose.z);
+      path = [
+        { x: pose.x, z: pose.z, s: 0 },
+        { x: target.x, z: target.z, s: d },
+      ];
+      seg = 0;
+      pressAt = d;
+      along.value = 0;
+      along.velocity = 0;
     },
     move: aim,
     release,
