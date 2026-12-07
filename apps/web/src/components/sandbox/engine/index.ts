@@ -34,7 +34,7 @@ const CAMERA_ELEVATION = (40 * Math.PI) / 180;
 const CAMERA_FOV = 28;
 const FILL = 0.74;
 const PARALLAX = (3 * Math.PI) / 180;
-// Below this aspect the tray moves from beside the box to in front of it.
+// Below this aspect the view is a tall phone, where the box can fill more.
 const PORTRAIT = 0.85;
 const PORTRAIT_FILL = 0.9;
 const FRAMING_OMEGA = 6;
@@ -245,12 +245,11 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     let all = [0, 0, 0, 0];
     for (let iter = 0; iter < 10; iter++) {
       placeCamera(distance, 0, CAMERA_ELEVATION);
-      tray.layout(portrait, distance, CAMERA_ELEVATION);
       const trayCorners = tray.bounds();
       const boxExt = extent(boxCorners, [Infinity, -Infinity, Infinity, -Infinity]);
       all = extent(trayCorners, [...boxExt]);
       const boxPx = Math.max(((boxExt[1] - boxExt[0]) / 2) * viewW, ((boxExt[3] - boxExt[2]) / 2) * viewH);
-      // A tall phone has room below the box for the tray, so the box can take
+      // A tall phone has room below the box for the strip, so the box can take
       // nearly the full width.
       const fill = portrait ? PORTRAIT_FILL : FILL;
       distance *= Math.max(
@@ -263,7 +262,6 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     framingGoal.shiftX = (all[0] + all[1]) / 4;
     framingGoal.shiftY = -(all[2] + all[3]) / 4;
     if (!framed) {
-      tray.snap();
       framing.distance.value = framingGoal.distance;
       framing.shiftX.value = framingGoal.shiftX;
       framing.shiftY.value = framingGoal.shiftY;
