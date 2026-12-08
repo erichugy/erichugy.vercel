@@ -32,7 +32,7 @@ const OUTER = INNER / 2 + FRAME.boardWidth;
 const BOX_YAW = Math.PI / 4 - 0.05;
 const CAMERA_ELEVATION = (40 * Math.PI) / 180;
 const CAMERA_FOV = 28;
-const FILL = 0.74;
+const FILL = 0.86;
 const PARALLAX = (3 * Math.PI) / 180;
 // Below this aspect the view is a tall phone, where the box can fill more.
 const PORTRAIT = 0.85;
@@ -255,7 +255,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
       distance *= Math.max(
         boxPx / (fill * short),
         (all[1] - all[0]) / 2 / 0.92,
-        (all[3] - all[2]) / 2 / 0.9,
+        (all[3] - all[2]) / 2 / 0.96,
       );
     }
     framingGoal.distance = distance;
