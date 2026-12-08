@@ -99,12 +99,8 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
 
   let active: Slot | null = null;
   let hovered: Slot | null = null;
-  let press: { id: number; x: number; y: number; inBox: boolean; moved: boolean } | null = null;
+  let press: { id: number; x: number; y: number; inBox: boolean; onTool: boolean; moved: boolean } | null = null;
   let lastTap: { slot: Slot | null; time: number } = { slot: null, time: -Infinity };
-  // A single click on a tool that also takes double-clicks waits out the
-  // double-click window first, so a double-click never shows the tool
-  // hopping up or down before it acts.
-  let deferred: { slot: Slot; at: number; p: PointerInfo } | null = null;
   let overBox = false;
 
   // --- Picking ------------------------------------------------------------
@@ -188,7 +184,6 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
   };
 
   const setActive = (slot: Slot | null, p: PointerInfo | null) => {
-    deferred = null;
     if (slot === active) return;
     if (active) {
       if (press) active.tool.release();
@@ -219,15 +214,20 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
     const p = pointerInfo(e.clientX);
     const { slot, onMat } = trayHit();
     if (slot) {
-      const now = performance.now();
-      const { tool } = slot;
-      const double: boolean = slot === lastTap.slot && now - lastTap.time < DOUBLE_TAP_MS;
-      lastTap = { slot, time: double ? -Infinity : now };
-      if (double && tool.doubleTap) {
-        setActive(slot, p);
-        tool.doubleTap();
-      } else if (tool.doubleTap) {
-        deferred = { slot, at: now + DOUBLE_TAP_MS, p };
+      // A tool that drags the view, the turntable, is worked where it lies:
+      // pressing it takes hold and dragging turns the box at once.
+      if (slot.tool.dragsView) {
+        const now = performance.now();
+        const double = slot === lastTap.slot && now - lastTap.time < DOUBLE_TAP_MS;
+        lastTap = { slot, time: double ? -Infinity : now };
+        if (slot !== active) setActive(slot, p);
+        if (double) {
+          slot.tool.doubleTap?.();
+        } else {
+          press = { id: e.pointerId, x: e.clientX, y: e.clientY, inBox: false, onTool: true, moved: false };
+          canvas.setPointerCapture(e.pointerId);
+          slot.tool.press(p);
+        }
       } else {
         setActive(slot === active ? null : slot, p);
       }
@@ -241,8 +241,7 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
       updateCursor();
       return;
     }
-    deferred = null;
-    press = { id: e.pointerId, x: e.clientX, y: e.clientY, inBox: p.inBox, moved: false };
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, inBox: p.inBox, onTool: false, moved: false };
     canvas.setPointerCapture(e.pointerId);
     active.tool.press(p);
     e.preventDefault();
@@ -266,7 +265,7 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
   const onPointerUp = (e: PointerEvent) => {
     if (!press || e.pointerId !== press.id) return;
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-    const tap = !press.moved && !press.inBox;
+    const tap = !press.moved && !press.inBox && !press.onTool;
     press = null;
     active?.tool.release();
     // A tap on the bare table, away from the box, sets the tool back down.
@@ -331,11 +330,6 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
 
   const place = (dt: number) => {
     const reduced = opts.reducedMotion();
-    if (deferred && performance.now() >= deferred.at) {
-      const { slot, p } = deferred;
-      setActive(slot === active ? null : slot, p);
-      updateCursor();
-    }
     tray.update(dt);
     for (const slot of slots) {
       const hoverGoal = slot === hovered && !slot.held ? 1 : 0;

@@ -47,24 +47,24 @@ export interface SandContext {
   kick(x: number, z: number, dirX: number, dirZ: number, volume: number, speed: number): number;
 }
 
-const MAX_CARVE_SPEED = 1.6;
-const MAX_HOVER_SPEED = 3.2;
-const HOVER_OMEGA = 40;
+const MAX_CARVE_SPEED = 14;
+const MAX_HOVER_SPEED = 16;
+const HOVER_OMEGA = 60;
 const LIFT_OMEGA = 18;
 const LAND_OMEGA = 50;
-const ALONG_OMEGA = 22;
+const ALONG_OMEGA = 45;
 // Distance over which the heading comes round to the way the tool travels;
 // turning by distance, not time, it can only swing while the tool moves.
 const TURN_LENGTH = 0.06;
 // How hard the hand brakes as it catches up with the end of the pointer's path.
-const BRAKE = 8;
+const BRAKE = 90;
 const GROUND_OMEGA = 30;
-const SOFT_EDGE = 0.04;
+const SOFT_EDGE = 0.012;
 // Below this the tines are already in the sand, so carving can begin.
 const LANDED_LIFT = 0.004;
 // After landing, the stroke opens up to the pointer over this long, so the
 // tool sets off from the press point rather than lurching after the pointer.
-const OPEN_TIME = 0.25;
+const OPEN_TIME = 0.1;
 
 interface PathPoint {
   x: number;
@@ -79,6 +79,9 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
   const { field } = ctx;
   const { shape } = implement;
   const pose: HandPose = { x: 0, z: 0, heading: 0, lift: implement.hoverLift };
+  // The heading eases after an aim that eases after the direction of
+  // travel, so it swings round without a kick at either end.
+  const heading = { value: 0, aim: 0, goal: 0 };
   const vel = { x: 0, z: 0 };
   // The hand chases an aim point that itself eases after the pointer, so
   // even a pointer that jumps (leaving the window and coming back elsewhere)
@@ -101,9 +104,6 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
     stepSpring(liftAim, goal, omega, dt);
     stepSpring(lift, liftAim.value, omega, dt);
   };
-  // The heading eases after an aim that eases after the direction of
-  // travel, so it swings round without a kick at either end.
-  const heading = { value: 0, aim: 0, goal: 0 };
   let pointer: { x: number; z: number } | null = null;
   // While pressed, the tool follows the pointer's own path from the press
   // point, so the start of a fast stroke is carved too.
@@ -128,10 +128,18 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
     return Math.sign(v) * (knee + SOFT_EDGE * (1 - Math.exp(-(a - knee) / SOFT_EDGE)));
   };
 
-  // The footprint's reach from its centre whichever way it faces, so the
-  // limit stays put as the tool turns and never shoves it sideways.
-  const limit = ctx.inner / 2 - 0.008 - Math.hypot(implement.footprint.across, implement.footprint.along);
-  const clamp = (x: number, z: number) => ({ x: soften(x, limit), z: soften(z, limit) });
+  // The footprint's reach along each wall's normal for the way it faces
+  // now, so a tool square to a wall can work the sand right up against it.
+  const half = ctx.inner / 2 - 0.003;
+  const clamp = (x: number, z: number) => {
+    const { across, along } = implement.footprint;
+    const s = Math.abs(Math.sin(heading.value));
+    const c = Math.abs(Math.cos(heading.value));
+    return {
+      x: soften(x, half - (along * s + across * c)),
+      z: soften(z, half - (along * c + across * s)),
+    };
+  };
 
   // Slope of the path arriving at point i, per unit of distance along it.
   // Looking only backwards, it never changes as the pointer adds points, so
