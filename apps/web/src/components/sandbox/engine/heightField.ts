@@ -168,19 +168,30 @@ function wobble(x: number, z: number) {
   );
 }
 
-export function rakeParallelLines(
+/** The pattern the sand starts out raked in: straight lines across the box, or rings round its centre. */
+export type RakePattern = "lines" | "rings";
+
+// Distance across the grooves at each point, so each groove is a level line of it.
+const ACROSS: Record<RakePattern, (x: number, z: number) => number> = {
+  lines: (x, z) => z + wobble(x, z),
+  rings: (x, z) => Math.hypot(x, z) + 0.5 * wobble(x, z),
+};
+
+export function rakePattern(
   field: HeightField,
+  pattern: RakePattern,
   level: number,
   amplitude: number,
   spacing: number,
 ) {
   const { n, cell, h, size } = field;
   const half = size / 2;
+  const across = ACROSS[pattern];
   for (let j = 0; j < n; j++) {
     const z = j * cell - half;
     for (let i = 0; i < n; i++) {
       const x = i * cell - half;
-      const phase = ((z + wobble(x, z)) / spacing) * Math.PI * 2;
+      const phase = (across(x, z) / spacing) * Math.PI * 2;
       h[j * n + i] = level - amplitude * Math.cos(phase);
     }
   }

@@ -61,7 +61,12 @@ interface RakeRest {
   heading: number;
 }
 
-export function createRake(rest: RakeRest): Implement {
+export interface Rake extends Implement {
+  /** Box-space transform of the rake laid down with its tine tips at (x, z) and its handle along `heading`. */
+  lieMatrix(at: { x: number; z: number; heading: number }, groundAt: GroundFn, out: THREE.Matrix4): THREE.Matrix4;
+}
+
+export function createRake(rest: RakeRest): Rake {
   const texture = createWoodTexture(
     {
       early: [212, 186, 146],
@@ -201,6 +206,11 @@ export function createRake(rest: RakeRest): Implement {
     carryHeading: 0.55,
     restMatrix: (out) => poseMatrix(restPose, trayGround, out),
     handMatrix: (pose, groundAt, _yaw, out) => poseMatrix({ ...pose, pitch: 0 }, groundAt, out),
+    lieMatrix: (at, groundAt, out) => {
+      const pose: RakePose = { ...at, lift: 0, pitch: 0 };
+      pose.pitch = restPitch(pose, groundAt);
+      return poseMatrix(pose, groundAt, out);
+    },
     dispose,
   };
 }

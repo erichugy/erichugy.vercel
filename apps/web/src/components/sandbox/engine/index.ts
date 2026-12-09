@@ -2,20 +2,29 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 
 import { createFrame } from "./frame";
-import { createHeightField, rakeParallelLines } from "./heightField";
+import { createHeightField, rakePattern, type RakePattern } from "./heightField";
 import { createSpring, stepSpring } from "./motion";
 import { createFlyingSand } from "./particles";
+import { createPicker } from "./picker";
 import { createHeightTexture, createRestingGrains, createSandSurface } from "./sand";
-import { createToolkit } from "./toolkit";
-import { createBoard } from "./tools/board";
-import { createSandTool, type SandContext } from "./tools/hand";
-import { createRake, GROOVE_AMPLITUDE, TINE_SPACING } from "./tools/rake";
-import { createStick } from "./tools/stick";
-import { createTray } from "./tray";
+import type { SandContext } from "./tools/hand";
+import { GROOVE_AMPLITUDE, TINE_SPACING } from "./tools/rake";
 import { createTurntable } from "./turntable";
+import { createGardenControls } from "./variants/garden";
+import { createTrayControls } from "./variants/tray";
+import type { Controls, Stage } from "./variants/types";
+
+/** How the visitor plays with the box: the full toolset on a strip, or the bare garden with one rake. */
+export type SandboxVariant = "tray" | "garden";
+
+const VARIANTS: Record<SandboxVariant, { pattern: RakePattern; controls: (stage: Stage) => Controls }> = {
+  tray: { pattern: "lines", controls: createTrayControls },
+  garden: { pattern: "rings", controls: createGardenControls },
+};
 
 export interface SandboxOptions {
   maxPixelRatio?: number;
+  variant?: SandboxVariant;
 }
 
 export interface Sandbox {
@@ -81,6 +90,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
   scene.add(sun);
   scene.add(new THREE.HemisphereLight(0xf6f1e8, 0xd8cdbb, 0.35));
 
+  const variant = VARIANTS[opts.variant ?? "tray"];
   const box = new THREE.Group();
   box.rotation.y = BOX_YAW;
   scene.add(box);
@@ -92,8 +102,8 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
   };
   reducedQuery.addEventListener("change", onReducedChange);
 
-  // The box sits on a turning disk, which turns with it; the table, and the
-  // strip of tools lying on it, are the disk's height below.
+  // The box sits on a turning disk, which turns with it; the table is the
+  // disk's height below.
   const turntable = createTurntable(FRAME.bottom, { reducedMotion: () => reducedMotion });
   box.add(turntable.disk);
   scene.add(turntable.stand);
@@ -129,7 +139,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
   box.add(frame.group);
 
   const field = createHeightField(GRID, INNER);
-  rakeParallelLines(field, SAND_LEVEL, GROOVE_AMPLITUDE, TINE_SPACING);
+  rakePattern(field, variant.pattern, SAND_LEVEL, GROOVE_AMPLITUDE, TINE_SPACING);
   const heightTexture = createHeightTexture(field);
   const sand = createSandSurface(field, heightTexture);
   box.add(sand.mesh);
@@ -145,9 +155,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     return FRAME.bottom;
   };
 
-  // --- Tools --------------------------------------------------------------
-  const tray = createTray(tableY);
-  scene.add(tray.group);
+  // --- Controls -----------------------------------------------------------
   const sandContext: SandContext = {
     field,
     box,
@@ -157,25 +165,22 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     kick: (x, z, dirX, dirZ, volume, speed) =>
       reducedMotion ? 0 : flying.kick(x, z, dirX, dirZ, volume, speed),
   };
-  // Laid across the strip evenly along its length, all at the same slight
-  // slant so the rake fits a narrow strip.
-  const slant = 0.18;
-  const tools = [
-    createSandTool("rake", createRake({ x: -0.215, z: -0.47, heading: Math.PI / 2 + slant }), sandContext),
-    createSandTool("stick", createStick({ x: -0.175, z: 0, heading: Math.PI / 2 + slant }), sandContext),
-    createSandTool("board", createBoard({ x: 0, z: 0.47, heading: slant }), sandContext),
-  ];
-  for (const tool of tools) scene.add(tool.object);
-  const toolkit = createToolkit({
+  const picker = createPicker({
     canvas,
     camera,
     box,
-    tray,
-    tools,
-    spinner: turntable,
-    spinnerLevel: FRAME.bottom,
     sandLevel: SAND_LEVEL,
     outer: OUTER,
+    disk: { level: FRAME.bottom, radius: turntable.radius },
+  });
+  const controls = variant.controls({
+    canvas,
+    scene,
+    box,
+    picker,
+    turntable,
+    sand: sandContext,
+    tableY,
     reducedMotion: () => reducedMotion,
   });
 
@@ -212,15 +217,8 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     }
   }
 
-  // The strip rides with the camera, so it stays still on screen while the
-  // box sways with the pointer.
-  tray.group.matrixAutoUpdate = false;
-  const trayHome = tray.group.matrix.clone();
-  const steadyView = new THREE.Matrix4();
-  const setTray = (m: THREE.Matrix4) => {
-    tray.group.matrix.copy(m);
-    tray.group.updateMatrixWorld(true);
-  };
+  // How far the camera has swayed from its steady pose with the pointer.
+  const sway = new THREE.Matrix4();
 
   const placeCamera = (distance: number, az: number, el: number) => {
     camera.position.set(
@@ -235,18 +233,18 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
   const applyCamera = () => {
     const tilt = parallax.weight.value * PARALLAX;
     placeCamera(framing.distance.value, 0, CAMERA_ELEVATION);
-    steadyView.copy(camera.matrixWorld).invert();
+    sway.copy(camera.matrixWorld).invert();
     placeCamera(
       framing.distance.value,
       -parallax.x.value * tilt,
       CAMERA_ELEVATION + parallax.y.value * tilt * 0.6,
     );
-    setTray(steadyView.premultiply(camera.matrixWorld).multiply(trayHome));
+    sway.premultiply(camera.matrixWorld);
     camera.setViewOffset(viewW, viewH, framing.shiftX.value * viewW, framing.shiftY.value * viewH, viewW, viewH);
   };
 
-  // The camera always looks at the box from straight in front; the tray is
-  // brought into view with a lens shift rather than by moving the camera, which
+  // The camera always looks at the box from straight in front; anything the
+  // controls lay beside it is brought into view with a lens shift rather than by moving the camera, which
   // would show the box from an angle and skew its diamond.
   const fitCamera = () => {
     camera.aspect = viewW / viewH;
@@ -267,15 +265,14 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
       return into;
     };
     let all = [0, 0, 0, 0];
-    setTray(trayHome);
+    const beside = controls.bounds();
     for (let iter = 0; iter < 10; iter++) {
       placeCamera(distance, 0, CAMERA_ELEVATION);
-      const trayCorners = tray.bounds();
       const boxExt = extent(boxCorners, [Infinity, -Infinity, Infinity, -Infinity]);
-      all = extent(trayCorners, [...boxExt]);
+      all = extent(beside, [...boxExt]);
       const boxPx = Math.max(((boxExt[1] - boxExt[0]) / 2) * viewW, ((boxExt[3] - boxExt[2]) / 2) * viewH);
-      // A tall phone has room below the box for the strip, so the box can take
-      // nearly the full width.
+      // A tall phone has room below the box for anything beside it, so the
+      // box can take nearly the full width.
       const fill = portrait ? PORTRAIT_FILL : FILL;
       distance *= Math.max(
         boxPx / (fill * short),
@@ -306,7 +303,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     const dt = Math.min(Math.max((now - last) / 1000, 0), 1 / 30);
     last = now;
 
-    toolkit.update(dt);
+    controls.update(dt);
     turntable.update(dt);
     box.rotation.y = BOX_YAW + turntable.angle();
     box.updateMatrixWorld();
@@ -326,9 +323,8 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     stepSpring(parallax.weight, reducedMotion || turntable.isTurning() ? 0 : 1, 5, dt);
     stepSpring(parallax.x, parallax.tx, 3, dt);
     stepSpring(parallax.y, parallax.ty, 3, dt);
-    // Before the tools are placed, so those lying on the strip move with it.
     applyCamera();
-    toolkit.place(dt);
+    controls.place(dt, sway);
     renderer.render(scene, camera);
   };
 
@@ -346,10 +342,8 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     cancelAnimationFrame(raf);
     reducedQuery.removeEventListener("change", onReducedChange);
     canvas.removeEventListener("pointermove", onPointerMove);
-    toolkit.dispose();
-    for (const tool of tools) tool.dispose();
+    controls.dispose();
     turntable.dispose();
-    tray.dispose();
     sand.dispose();
     grains.dispose();
     flying.dispose();

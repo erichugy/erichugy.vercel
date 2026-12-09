@@ -1,20 +1,9 @@
-import Footer from "@/components/Footer";
-import Navbar from "@/components/navbar";
-
-import ExperiencePreview from "./home/ExperiencePreview";
-import FeaturedProjects from "./home/FeaturedProjects";
-import Hero from "./home/Hero";
+import ZenSandbox from "@/components/sandbox/ZenSandbox";
 
 export default function Page() {
   return (
-    <>
-      <Navbar />
-      <main>
-        <Hero />
-        <ExperiencePreview />
-        <FeaturedProjects />
-      </main>
-      <Footer />
-    </>
+    <main className="fixed inset-0 overflow-hidden bg-[radial-gradient(ellipse_at_50%_45%,#f5f2ec_0%,#ece7de_55%,#e1dacd_100%)]">
+      <ZenSandbox variant="garden" />
+    </main>
   );
 }

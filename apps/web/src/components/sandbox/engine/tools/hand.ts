@@ -83,7 +83,12 @@ interface PathPoint {
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
-export function createSandTool(id: string, implement: Implement, ctx: SandContext): Tool {
+/** A sand tool, with where its hand is now in box space. */
+export interface SandTool extends Tool {
+  readonly pose: Readonly<HandPose>;
+}
+
+export function createSandTool(id: string, implement: Implement, ctx: SandContext): SandTool {
   const { field } = ctx;
   const { shape, lead, grabbed } = implement;
   const pose: HandPose = { x: 0, z: 0, heading: 0, lift: implement.hoverLift };
@@ -389,6 +394,7 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
 
   return {
     id,
+    pose,
     object: implement.object,
     grabs: grabbed,
     restMatrix: (out) => implement.restMatrix(out),
@@ -397,9 +403,9 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
       out.elements[13] = ground.value + pose.lift;
       out.premultiply(ctx.box.matrixWorld);
     },
-    pickUp: (p) => {
+    pickUp: (p, at) => {
       drop();
-      const carried = implement.carryHeading - ctx.box.rotation.y;
+      const carried = at ?? implement.carryHeading - ctx.box.rotation.y;
       Object.assign(heading, { value: carried, aim: carried, goal: carried });
       for (const spring of [lift, liftAim]) Object.assign(spring, { value: implement.hoverLift, velocity: 0 });
       grip.x = 0;
