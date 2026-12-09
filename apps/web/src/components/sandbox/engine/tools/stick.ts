@@ -75,6 +75,8 @@ export function createStick(rest: { x: number; z: number; heading: number }): Im
     object: group,
     shape: SHAPE,
     footprint: { across: FOOTPRINT_HALF_WIDTH + 0.004, along: 0.008 },
+    lead: 0,
+    grabbed: false,
     hoverLift: 0.035,
     carryHeading: LEAN_HEADING,
     restMatrix: (out) => out.compose(position.set(rest.x, NODE_RADIUS, rest.z), restQuat, unit),

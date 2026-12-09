@@ -11,8 +11,8 @@ import { createBoard } from "./tools/board";
 import { createSandTool, type SandContext } from "./tools/hand";
 import { createRake, GROOVE_AMPLITUDE, TINE_SPACING } from "./tools/rake";
 import { createStick } from "./tools/stick";
-import { createTurntable } from "./tools/turntable";
 import { createTray } from "./tray";
+import { createTurntable } from "./turntable";
 
 export interface SandboxOptions {
   maxPixelRatio?: number;
@@ -85,12 +85,26 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
   box.rotation.y = BOX_YAW;
   scene.add(box);
 
+  const reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let reducedMotion = reducedQuery.matches;
+  const onReducedChange = () => {
+    reducedMotion = reducedQuery.matches;
+  };
+  reducedQuery.addEventListener("change", onReducedChange);
+
+  // The box sits on a turning disk, which turns with it; the table, and the
+  // strip of tools lying on it, are the disk's height below.
+  const turntable = createTurntable(FRAME.bottom, { reducedMotion: () => reducedMotion });
+  box.add(turntable.disk);
+  scene.add(turntable.stand);
+  const tableY = FRAME.bottom - turntable.height;
+
   const table = new THREE.Mesh(
     new THREE.PlaneGeometry(8, 8),
     new THREE.ShadowMaterial({ color: 0x3a2c1e, opacity: 0.2 }),
   );
   table.rotation.x = -Math.PI / 2;
-  table.position.y = FRAME.bottom;
+  table.position.y = tableY;
   table.receiveShadow = true;
   scene.add(table);
 
@@ -131,15 +145,8 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     return FRAME.bottom;
   };
 
-  const reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-  let reducedMotion = reducedQuery.matches;
-  const onReducedChange = () => {
-    reducedMotion = reducedQuery.matches;
-  };
-  reducedQuery.addEventListener("change", onReducedChange);
-
   // --- Tools --------------------------------------------------------------
-  const tray = createTray(FRAME.bottom);
+  const tray = createTray(tableY);
   scene.add(tray.group);
   const sandContext: SandContext = {
     field,
@@ -150,18 +157,13 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     kick: (x, z, dirX, dirZ, volume, speed) =>
       reducedMotion ? 0 : flying.kick(x, z, dirX, dirZ, volume, speed),
   };
-  // Laid across the strip one above the other, all at the same slight slant
-  // so the rake fits a narrow strip; the turntable sits apart at the near end.
+  // Laid across the strip evenly along its length, all at the same slight
+  // slant so the rake fits a narrow strip.
   const slant = 0.18;
-  const turntable = createTurntable({ x: 0, z: 0.53 }, {
-    tray: tray.group,
-    reducedMotion: () => reducedMotion,
-  });
   const tools = [
     createSandTool("rake", createRake({ x: -0.215, z: -0.47, heading: Math.PI / 2 + slant }), sandContext),
-    createSandTool("stick", createStick({ x: -0.175, z: -0.13, heading: Math.PI / 2 + slant }), sandContext),
-    createSandTool("board", createBoard({ x: 0, z: 0.14, heading: slant }), sandContext),
-    turntable,
+    createSandTool("stick", createStick({ x: -0.175, z: 0, heading: Math.PI / 2 + slant }), sandContext),
+    createSandTool("board", createBoard({ x: 0, z: 0.47, heading: slant }), sandContext),
   ];
   for (const tool of tools) scene.add(tool.object);
   const toolkit = createToolkit({
@@ -170,6 +172,8 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     box,
     tray,
     tools,
+    spinner: turntable,
+    spinnerLevel: FRAME.bottom,
     sandLevel: SAND_LEVEL,
     outer: OUTER,
     reducedMotion: () => reducedMotion,
@@ -200,6 +204,23 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     for (const z of [-OUTER, OUTER])
       for (const y of [FRAME.bottom, FRAME.top])
         boxCorners.push(new THREE.Vector3(x, y, z).applyMatrix4(homeBox));
+  // The disk's rim, round, so the same whichever way it has turned.
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    for (const y of [tableY, FRAME.bottom]) {
+      boxCorners.push(new THREE.Vector3(Math.cos(a) * turntable.radius, y, Math.sin(a) * turntable.radius));
+    }
+  }
+
+  // The strip rides with the camera, so it stays still on screen while the
+  // box sways with the pointer.
+  tray.group.matrixAutoUpdate = false;
+  const trayHome = tray.group.matrix.clone();
+  const steadyView = new THREE.Matrix4();
+  const setTray = (m: THREE.Matrix4) => {
+    tray.group.matrix.copy(m);
+    tray.group.updateMatrixWorld(true);
+  };
 
   const placeCamera = (distance: number, az: number, el: number) => {
     camera.position.set(
@@ -213,11 +234,14 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
 
   const applyCamera = () => {
     const tilt = parallax.weight.value * PARALLAX;
+    placeCamera(framing.distance.value, 0, CAMERA_ELEVATION);
+    steadyView.copy(camera.matrixWorld).invert();
     placeCamera(
       framing.distance.value,
       -parallax.x.value * tilt,
       CAMERA_ELEVATION + parallax.y.value * tilt * 0.6,
     );
+    setTray(steadyView.premultiply(camera.matrixWorld).multiply(trayHome));
     camera.setViewOffset(viewW, viewH, framing.shiftX.value * viewW, framing.shiftY.value * viewH, viewW, viewH);
   };
 
@@ -243,6 +267,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
       return into;
     };
     let all = [0, 0, 0, 0];
+    setTray(trayHome);
     for (let iter = 0; iter < 10; iter++) {
       placeCamera(distance, 0, CAMERA_ELEVATION);
       const trayCorners = tray.bounds();
@@ -282,6 +307,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     last = now;
 
     toolkit.update(dt);
+    turntable.update(dt);
     box.rotation.y = BOX_YAW + turntable.angle();
     box.updateMatrixWorld();
     if (reducedMotion) {
@@ -292,7 +318,6 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
       field.settle(0.45, 2);
     }
     if (field.consumeChanged()) heightTexture.needsUpdate = true;
-    toolkit.place(dt);
 
     stepSpring(framing.distance, framingGoal.distance, FRAMING_OMEGA, dt);
     stepSpring(framing.shiftX, framingGoal.shiftX, FRAMING_OMEGA, dt);
@@ -301,7 +326,9 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     stepSpring(parallax.weight, reducedMotion || turntable.isTurning() ? 0 : 1, 5, dt);
     stepSpring(parallax.x, parallax.tx, 3, dt);
     stepSpring(parallax.y, parallax.ty, 3, dt);
+    // Before the tools are placed, so those lying on the strip move with it.
     applyCamera();
+    toolkit.place(dt);
     renderer.render(scene, camera);
   };
 
@@ -321,6 +348,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     canvas.removeEventListener("pointermove", onPointerMove);
     toolkit.dispose();
     for (const tool of tools) tool.dispose();
+    turntable.dispose();
     tray.dispose();
     sand.dispose();
     grains.dispose();

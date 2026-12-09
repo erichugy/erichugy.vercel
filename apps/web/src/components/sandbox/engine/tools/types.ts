@@ -20,8 +20,8 @@ export interface Tool {
   readonly id: string;
   /** Positioned by the toolkit through `matrix`, straight under the scene. */
   readonly object: THREE.Object3D;
-  /** Works by dragging anywhere on the view, rather than following the pointer over the sand. */
-  readonly dragsView: boolean;
+  /** Worked only by grabbing the tool itself; between strokes it rests where it was let go. */
+  readonly grabs: boolean;
   /** Where it lies in the tray, in tray space (origin on the tray's top surface). */
   restMatrix(out: THREE.Matrix4): void;
   /** Where it is while held, in world space. */
@@ -34,6 +34,5 @@ export interface Tool {
   move(p: PointerInfo): void;
   release(): void;
   update(dt: number): void;
-  doubleTap?(): void;
   dispose(): void;
 }

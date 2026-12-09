@@ -2,12 +2,13 @@ import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 
 import { smootherstep } from "./motion";
+import { TURNTABLE_RADIUS } from "./turntable";
 
 const MAT_THICK = 0.0024;
-/** Half extents of the linen strip the tools lie on: across it (x) and along it (z, +z the turntable's end). */
+/** Half extents of the linen strip the tools lie on: across it (x) and along it (z, +z the board's end). */
 export const TRAY_HALF = { width: 0.25, length: 0.7 };
-// Tools stay clear of the turning box's corners, which sweep this radius.
-const CLEARANCE = 0.835;
+// The strip lies clear of the turning disk under the box.
+const CLEARANCE = TURNTABLE_RADIUS;
 const GAP = 0.07;
 const HINT_SIZE = { w: 0.22, h: 0.055 };
 const HINT_YAW = 0.05;
@@ -53,8 +54,8 @@ export function createTray(tableY: number): Tray {
   group.rotation.y = -Math.PI / 2;
   group.position.set(0, tableY + MAT_THICK, CLEARANCE + GAP + TRAY_HALF.width);
   // The card lies on the strip by its near edge, in the gap between the
-  // turntable and the board, upright to the viewer.
-  hint.position.set(TRAY_HALF.width - 0.07, 0.0008, 0.33);
+  // board and the stick, upright to the viewer.
+  hint.position.set(TRAY_HALF.width - 0.07, 0.0008, 0.235);
   hint.rotation.set(-Math.PI / 2, HINT_YAW - group.rotation.y, 0, "YXZ");
   group.updateMatrixWorld(true);
 

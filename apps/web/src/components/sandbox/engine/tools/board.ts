@@ -14,7 +14,7 @@ const POST_HEIGHT = 0.016;
 const SINK = 0.0015;
 
 const SHAPE: CarveShape = {
-  halfWidth: BLADE_WIDTH / 2 - 0.006,
+  halfWidth: BLADE_WIDTH / 2 - 0.002,
   edge: 0.012,
   profile: (level) => level,
   bermShare: 0.4,
@@ -107,8 +107,11 @@ export function createBoard(rest: { x: number; z: number; heading: number }): Im
   return {
     object: group,
     shape: SHAPE,
-    footprint: { across: BLADE_WIDTH / 2 + 0.004, along: BLADE_DEPTH / 2 + 0.004 },
-    hoverLift: 0.04,
+    footprint: { across: BLADE_WIDTH / 2 + 0.002, along: BLADE_DEPTH / 2 + 0.002 },
+    lead: BLADE_DEPTH / 2 - 0.004,
+    grabbed: true,
+    // Between strokes it rests just clear of the sand rather than held up.
+    hoverLift: 0.005,
     carryHeading: 0.2,
     restMatrix: (out) => out.compose(position.set(rest.x, 0, rest.z), restQuat, unit),
     handMatrix,

@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { carry, createSpring, smootherstep, type Spring, stepSpring } from "./motion";
 import type { PointerInfo, Tool } from "./tools/types";
 import { type Tray, TRAY_HALF } from "./tray";
+import type { Turntable } from "./turntable";
 
 interface ToolkitOptions {
   canvas: HTMLCanvasElement;
@@ -10,6 +11,10 @@ interface ToolkitOptions {
   box: THREE.Object3D;
   tray: Tray;
   tools: Tool[];
+  /** The disk under the box: a press that starts on it spins the box. Its top is at the box's foot. */
+  spinner: Pick<Turntable, "radius" | "press" | "move" | "release" | "reset">;
+  /** Height of the disk's top in box space. */
+  spinnerLevel: number;
   /**
    * Height of the sand's mean surface in box space. The pointer is aimed at
    * this flat level rather than at the raked sand itself, whose ripples
@@ -99,9 +104,12 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
 
   let active: Slot | null = null;
   let hovered: Slot | null = null;
-  let press: { id: number; x: number; y: number; inBox: boolean; onTool: boolean; moved: boolean } | null = null;
-  let lastTap: { slot: Slot | null; time: number } = { slot: null, time: -Infinity };
+  // `spin` marks a press that took hold of the disk rather than working a tool.
+  let press: { id: number; x: number; y: number; inBox: boolean; spin: boolean; moved: boolean } | null = null;
+  let lastSpin = -Infinity;
   let overBox = false;
+  let overDisk = false;
+  let pointer: PointerInfo | null = null;
 
   // --- Picking ------------------------------------------------------------
   const raycaster = new THREE.Raycaster();
@@ -124,7 +132,7 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
   const centre = new THREE.Vector3();
   const trayHit = (): { slot: Slot | null; onMat: boolean } => {
     for (const hit of raycaster.intersectObjects(
-      slots.filter((s) => !s.flight && (!s.held || s.tool.dragsView)).map((s) => s.tool.object),
+      slots.filter((s) => !s.flight && !s.held).map((s) => s.tool.object),
       true,
     )) {
       const slot = slots.find((s) => {
@@ -169,6 +177,20 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
     return { clientX, width, local: { x, z }, inBox };
   };
 
+  // Where the ray meets the top of the disk, in box space: on it, beyond the
+  // box standing in its middle, is where a press takes hold of it.
+  const diskHit = (p: PointerInfo) => {
+    if (p.inBox) return false;
+    inverse.copy(box.matrixWorld).invert();
+    ray.copy(raycaster.ray).applyMatrix4(inverse);
+    if (ray.direction.y > -1e-4) return false;
+    const t = (opts.spinnerLevel - ray.origin.y) / ray.direction.y;
+    const x = ray.origin.x + ray.direction.x * t;
+    const z = ray.origin.z + ray.direction.z * t;
+    const onBox = Math.abs(x) <= opts.outer && Math.abs(z) <= opts.outer;
+    return !onBox && Math.hypot(x, z) <= opts.spinner.radius;
+  };
+
   // --- Holding ------------------------------------------------------------
   const launch = (slot: Slot, held: boolean) => {
     slot.held = held;
@@ -186,11 +208,13 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
   const setActive = (slot: Slot | null, p: PointerInfo | null) => {
     if (slot === active) return;
     if (active) {
-      if (press) active.tool.release();
+      if (press && !press.spin) {
+        active.tool.release();
+        press = null;
+      }
       active.tool.putDown();
       launch(active, false);
     }
-    press = null;
     active = slot;
     if (slot && p) {
       slot.tool.pickUp(p);
@@ -201,9 +225,10 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
 
   const updateCursor = () => {
     let cursor = "default";
-    const drags = active?.tool.dragsView ?? false;
-    if (press) cursor = drags ? "grabbing" : "none";
-    else if (hovered || drags) cursor = "grab";
+    const grabs = active?.tool.grabs ?? false;
+    if (press) cursor = press.spin || grabs ? "grabbing" : "none";
+    else if (hovered || overDisk) cursor = "grab";
+    else if (active && grabs) cursor = pointer && active.tool.accepts(pointer) ? "grab" : "default";
     else if (active && overBox) cursor = "none";
     canvas.style.cursor = cursor;
   };
@@ -212,36 +237,45 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
     if (press || !e.isPrimary) return;
     aimRay(e.clientX, e.clientY);
     const p = pointerInfo(e.clientX);
+    pointer = p;
     const { slot, onMat } = trayHit();
     if (slot) {
-      // A tool that drags the view, the turntable, is worked where it lies:
-      // pressing it takes hold and dragging turns the box at once.
-      if (slot.tool.dragsView) {
-        const now = performance.now();
-        const double = slot === lastTap.slot && now - lastTap.time < DOUBLE_TAP_MS;
-        lastTap = { slot, time: double ? -Infinity : now };
-        if (slot !== active) setActive(slot, p);
-        if (double) {
-          slot.tool.doubleTap?.();
-        } else {
-          press = { id: e.pointerId, x: e.clientX, y: e.clientY, inBox: false, onTool: true, moved: false };
-          canvas.setPointerCapture(e.pointerId);
-          slot.tool.press(p);
-        }
-      } else {
-        setActive(slot === active ? null : slot, p);
-      }
+      setActive(slot === active ? null : slot, p);
       hovered = e.pointerType === "touch" ? null : slot;
       e.preventDefault();
       updateCursor();
       return;
     }
-    if (onMat || !active || !active.tool.accepts(p)) {
+    // Only a press that starts on the disk spins the box, whatever is held;
+    // a double press brings it home.
+    if (diskHit(p)) {
+      const now = performance.now();
+      const double = now - lastSpin < DOUBLE_TAP_MS;
+      lastSpin = double ? -Infinity : now;
+      if (double) {
+        opts.spinner.reset();
+      } else {
+        press = { id: e.pointerId, x: e.clientX, y: e.clientY, inBox: false, spin: true, moved: false };
+        canvas.setPointerCapture(e.pointerId);
+        opts.spinner.press(p);
+      }
+      e.preventDefault();
+      updateCursor();
+      return;
+    }
+    if (onMat || !active) {
       setActive(null, null);
       updateCursor();
       return;
     }
-    press = { id: e.pointerId, x: e.clientX, y: e.clientY, inBox: p.inBox, onTool: false, moved: false };
+    if (!active.tool.accepts(p)) {
+      // Off the box it sets the tool down; on the sand beside a tool that
+      // must be grabbed, it leaves the tool where it lies.
+      if (!p.inBox) setActive(null, null);
+      updateCursor();
+      return;
+    }
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, inBox: p.inBox, spin: false, moved: false };
     canvas.setPointerCapture(e.pointerId);
     active.tool.press(p);
     e.preventDefault();
@@ -251,12 +285,16 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
   const onPointerMove = (e: PointerEvent) => {
     aimRay(e.clientX, e.clientY);
     const p = pointerInfo(e.clientX);
+    pointer = p;
     overBox = p.inBox;
+    overDisk = false;
     if (press && e.pointerId === press.id) {
       if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > TAP_SLOP) press.moved = true;
-      active?.tool.move(p);
+      if (press.spin) opts.spinner.move(p);
+      else active?.tool.move(p);
     } else if (!press && e.pointerType !== "touch") {
       hovered = trayHit().slot;
+      overDisk = !hovered && diskHit(p);
       active?.tool.move(p);
     }
     updateCursor();
@@ -265,9 +303,11 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
   const onPointerUp = (e: PointerEvent) => {
     if (!press || e.pointerId !== press.id) return;
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-    const tap = !press.moved && !press.inBox && !press.onTool;
+    const { spin } = press;
+    const tap = !press.moved && !press.inBox && !spin;
     press = null;
-    active?.tool.release();
+    if (spin) opts.spinner.release();
+    else active?.tool.release();
     // A tap on the bare table, away from the box, sets the tool back down.
     if (tap) setActive(null, null);
     updateCursor();
@@ -275,6 +315,7 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
 
   const onPointerLeave = () => {
     hovered = null;
+    overDisk = false;
   };
 
   const onKeyDown = (e: KeyboardEvent) => {

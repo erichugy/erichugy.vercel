@@ -195,6 +195,8 @@ export function createRake(rest: RakeRest): Implement {
     object: group,
     shape: SHAPE,
     footprint: { across: HEAD_HALF_WIDTH + 0.01, along: 0.016 },
+    lead: 0,
+    grabbed: false,
     hoverLift: 0.075,
     carryHeading: 0.55,
     restMatrix: (out) => poseMatrix(restPose, trayGround, out),

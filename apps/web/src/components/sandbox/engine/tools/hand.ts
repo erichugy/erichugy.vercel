@@ -29,6 +29,10 @@ export interface Implement {
   readonly shape: CarveShape;
   /** Half extents of the footprint across and along the heading, kept inside the frame. */
   readonly footprint: { across: number; along: number };
+  /** How far ahead of the hand, along the heading, the edge that works the sand sits. */
+  readonly lead: number;
+  /** Grabbed and dragged by its own body rather than following the pointer about. */
+  readonly grabbed: boolean;
   readonly hoverLift: number;
   /** World heading the tool is carried at when first picked up. */
   readonly carryHeading: number;
@@ -65,6 +69,10 @@ const LANDED_LIFT = 0.004;
 // After landing, the stroke opens up to the pointer over this long, so the
 // tool sets off from the press point rather than lurching after the pointer.
 const OPEN_TIME = 0.1;
+// Clicks this close round a grabbed tool still take hold of it.
+const GRAB_MARGIN = 0.012;
+// How far in from the wall nearest the tray a grabbed tool is first set down.
+const SET_DOWN_INSET = 0.2;
 
 interface PathPoint {
   x: number;
@@ -77,7 +85,7 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export function createSandTool(id: string, implement: Implement, ctx: SandContext): Tool {
   const { field } = ctx;
-  const { shape } = implement;
+  const { shape, lead, grabbed } = implement;
   const pose: HandPose = { x: 0, z: 0, heading: 0, lift: implement.hoverLift };
   // The heading eases after an aim that eases after the direction of
   // travel, so it swings round without a kick at either end.
@@ -105,6 +113,20 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
     stepSpring(lift, liftAim.value, omega, dt);
   };
   let pointer: { x: number; z: number } | null = null;
+  // Where on the tool it was grabbed, from the pointer, so a grabbed tool
+  // keeps that spot under the pointer instead of jumping its middle to it.
+  const grip = { x: 0, z: 0 };
+  const isOver = (p: PointerInfo) => {
+    if (!p.local) return false;
+    const rx = p.local.x - pose.x;
+    const rz = p.local.z - pose.z;
+    const s = Math.sin(pose.heading);
+    const c = Math.cos(pose.heading);
+    const { across, along } = implement.footprint;
+    return (
+      Math.abs(rx * c - rz * s) <= across + GRAB_MARGIN && Math.abs(rx * s + rz * c) <= along + GRAB_MARGIN
+    );
+  };
   // While pressed, the tool follows the pointer's own path from the press
   // point, so the start of a fast stroke is carved too.
   let path: PathPoint[] | null = null;
@@ -130,7 +152,7 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
 
   // The footprint's reach along each wall's normal for the way it faces
   // now, so a tool square to a wall can work the sand right up against it.
-  const half = ctx.inner / 2 - 0.003;
+  const half = ctx.inner / 2 - 0.001;
   const clamp = (x: number, z: number) => {
     const { across, along } = implement.footprint;
     const s = Math.abs(Math.sin(heading.value));
@@ -198,14 +220,16 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
 
   const aim = (p: PointerInfo) => {
     if (!p.local) return;
-    pointer = { x: p.local.x, z: p.local.z };
-    extend(p.local.x, p.local.z);
+    pointer = { x: p.local.x + grip.x, z: p.local.z + grip.z };
+    extend(pointer.x, pointer.z);
   };
 
   const release = () => {
     const landed = stroke !== null;
     if (stroke) {
-      releaseLoad(field, stroke, shape, pose.x, pose.z, Math.sin(pose.heading), Math.cos(pose.heading));
+      const dx = Math.sin(pose.heading);
+      const dz = Math.cos(pose.heading);
+      releaseLoad(field, stroke, shape, pose.x + dx * lead, pose.z + dz * lead, dx, dz);
       stroke = null;
     }
     // Let go before landing, the hand is still gliding as it hovers, so it
@@ -220,27 +244,44 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
     lifting = false;
   };
 
+  // The sand is worked at the tool's leading edge rather than under the hand,
+  // so a tool pushed up to a wall works the sand right up against it.
   const carve = (fromX: number, fromZ: number, fromHeading: number) => {
     if (!stroke) return;
     const turn = Math.atan2(Math.sin(pose.heading - fromHeading), Math.cos(pose.heading - fromHeading));
     const travel = Math.hypot(pose.x - fromX, pose.z - fromZ);
     const steps = Math.ceil(
-      Math.max(travel / (0.6 * field.cell), (Math.abs(turn) * shape.halfWidth) / (0.6 * field.cell)),
+      Math.max(travel, Math.abs(turn) * (shape.halfWidth + lead)) / (0.6 * field.cell),
     );
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
       const h = fromHeading + turn * t;
+      const dx = Math.sin(h);
+      const dz = Math.cos(h);
       carveStep(
         field,
         stroke,
         shape,
         ctx.sandLevel,
-        fromX + (pose.x - fromX) * t,
-        fromZ + (pose.z - fromZ) * t,
-        Math.sin(h),
-        Math.cos(h),
+        fromX + (pose.x - fromX) * t + dx * lead,
+        fromZ + (pose.z - fromZ) * t + dz * lead,
+        dx,
+        dz,
         kick,
       );
+    }
+  };
+
+  // Set down, the whole blade presses flat the sand under it, from its
+  // trailing edge up to the leading one.
+  const settle = () => {
+    if (!stroke || lead <= 0) return;
+    const dx = Math.sin(pose.heading);
+    const dz = Math.cos(pose.heading);
+    const steps = Math.ceil((2 * lead) / (0.6 * field.cell));
+    for (let s = 0; s <= steps; s++) {
+      const a = -lead + (2 * lead * s) / steps;
+      carveStep(field, stroke, shape, ctx.sandLevel, pose.x + dx * a, pose.z + dz * a, dx, dz, kick);
     }
   };
 
@@ -275,6 +316,7 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
     raise(implement.hoverLift * Math.min(1, toGo / 0.06), LAND_OMEGA, dt);
     if (lift.value >= LANDED_LIFT || toGo > 0.001) return;
     stroke = createStroke(field, shape, pose.x, pose.z);
+    settle();
     sinceLanding = 0;
     along.value = pressAt;
     const leg = slope(1);
@@ -320,7 +362,8 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
       Object.assign(aimZ, { value: pose.z + (2 * vz) / HOVER_OMEGA, velocity: vz });
     } else {
       raise(implement.hoverLift, LIFT_OMEGA, dt);
-      glide(dt, clamp(pointer.x, pointer.z));
+      // A grabbed tool rests where it was let go until it is grabbed again.
+      if (!grabbed) glide(dt, clamp(pointer.x, pointer.z));
     }
     const mx = pose.x - fromX;
     const mz = pose.z - fromZ;
@@ -347,7 +390,7 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
   return {
     id,
     object: implement.object,
-    dragsView: false,
+    grabs: grabbed,
     restMatrix: (out) => implement.restMatrix(out),
     heldMatrix: (out) => {
       implement.handMatrix(pose, ctx.groundAt, ctx.box.rotation.y, out);
@@ -359,8 +402,13 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
       const carried = implement.carryHeading - ctx.box.rotation.y;
       Object.assign(heading, { value: carried, aim: carried, goal: carried });
       for (const spring of [lift, liftAim]) Object.assign(spring, { value: implement.hoverLift, velocity: 0 });
+      grip.x = 0;
+      grip.z = 0;
       pointer = p.local ? { ...p.local } : { x: 0, z: 0 };
-      const start = clamp(pointer.x, pointer.z);
+      // Picked up from the tray beside the box, a grabbed tool is set down a
+      // little way in from the nearest wall, clear of it to grab.
+      const inset = grabbed ? Math.max(0, 1 - SET_DOWN_INSET / Math.max(Math.hypot(pointer.x, pointer.z), 1e-6)) : 1;
+      const start = clamp(pointer.x * inset, pointer.z * inset);
       Object.assign(pose, start, { heading: heading.value, lift: lift.value });
       vel.x = 0;
       vel.z = 0;
@@ -369,10 +417,12 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
       Object.assign(ground, { value: groundY(), velocity: 0 });
     },
     putDown: drop,
-    accepts: (p) => p.inBox,
+    accepts: (p) => (grabbed ? isOver(p) : p.inBox),
     press: (p) => {
       drop();
-      if (p.local) pointer = { x: p.local.x, z: p.local.z };
+      grip.x = grabbed && p.local ? pose.x - p.local.x : 0;
+      grip.z = grabbed && p.local ? pose.z - p.local.z : 0;
+      if (p.local) pointer = { x: p.local.x + grip.x, z: p.local.z + grip.z };
       if (!pointer) return;
       const target = clamp(pointer.x, pointer.z);
       const d = Math.hypot(target.x - pose.x, target.z - pose.z);
