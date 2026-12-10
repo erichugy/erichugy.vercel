@@ -11,18 +11,23 @@ import { dayOfYear, type Season, seasonDay } from "./season";
 import type { SandContext } from "./tools/hand";
 import { GROOVE_AMPLITUDE, TINE_SPACING } from "./tools/rake";
 import { createTurntable } from "./turntable";
-import { createGardenControls } from "./variants/garden";
+import { createHomeControls } from "./variants/home";
 import { createTrayControls } from "./variants/tray";
 import type { Controls, Stage } from "./variants/types";
 
 export { isSeason, type Season } from "./season";
 
-/** How the visitor plays with the box: the full toolset on a strip, or the bare garden with one rake. */
-export type SandboxVariant = "tray" | "garden";
+export { type GardenPath, HOME_PATHS } from "./variants/home";
+
+/**
+ * What the box is for: `home`, the homepage garden whose objects lead to
+ * other pages, or `tray`, the full toolset for raking the sand.
+ */
+export type SandboxVariant = "home" | "tray";
 
 const VARIANTS: Record<SandboxVariant, { pattern: RakePattern; controls: (stage: Stage) => Controls }> = {
-  tray: { pattern: "lines", controls: createTrayControls },
-  garden: { pattern: "rings", controls: createGardenControls },
+  home: { pattern: "rings", controls: createHomeControls },
+  tray: { pattern: "rings", controls: createTrayControls },
 };
 
 export interface SandboxOptions {
@@ -30,6 +35,8 @@ export interface SandboxOptions {
   variant?: SandboxVariant;
   /** Shows this season rather than today's. */
   season?: Season;
+  /** Takes the visitor to another page, when an object in the garden is pressed. */
+  navigate?(href: string): void;
 }
 
 export interface Sandbox {
@@ -192,6 +199,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     tableY,
     half: INNER / 2,
     day: dayFor(opts.season ?? null),
+    navigate: (href) => (opts.navigate ? opts.navigate(href) : window.location.assign(href)),
     reducedMotion: () => reducedMotion,
   });
 

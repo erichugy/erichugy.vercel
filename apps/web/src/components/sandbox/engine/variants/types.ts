@@ -19,6 +19,8 @@ export interface Stage {
   /** Day of the year the garden shows, 0 to 365. */
   day: number;
   reducedMotion(): boolean;
+  /** Takes the visitor to another page of the site. */
+  navigate(href: string): void;
 }
 
 /** How a variant lets the visitor play with the box. */

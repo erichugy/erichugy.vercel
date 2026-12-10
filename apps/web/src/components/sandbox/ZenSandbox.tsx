@@ -1,17 +1,21 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
-import { createSandbox, isSeason, type Sandbox, type SandboxVariant, type Season } from "./engine";
+import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
+
+import { createSandbox, HOME_PATHS, isSeason, type Sandbox, type SandboxVariant, type Season } from "./engine";
 
 const LABELS: Record<SandboxVariant, string> = {
-  tray: "Zen sand garden. Pick up a tool from the tray beside the box, then drag on the sand to use it.",
-  garden:
-    "Zen sand garden. Click the rake to pick it up, drag on the sand to brush it, and click again to set it down. Drag the wooden disk to turn the garden.",
+  home: "Zen garden with a maple tree in the middle. Each object in the garden leads somewhere: the rake leads to the sandbox. Drag the wooden disk to turn the garden.",
+  tray: "Zen sand garden with a maple tree in the middle. Pick up a tool from the tray beside the box, then drag on the sand to use it.",
 };
 
-const SEASONS: { value: Season | null; label: string }[] = [
-  { value: null, label: "Today" },
+// "today" follows the calendar rather than pinning a season.
+const SEASONS: { value: Season | "today"; label: string }[] = [
+  { value: "today", label: "Today" },
   { value: "spring", label: "Spring" },
   { value: "summer", label: "Summer" },
   { value: "autumn", label: "Autumn" },
@@ -31,6 +35,11 @@ const subscribeSeason = (listener: () => void) => {
     seasonListeners.delete(listener);
   };
 };
+// A path keeps the season being shown, so the next page shows it too.
+const withSeason = (href: string) => {
+  const season = seasonFromUrl();
+  return season ? `${href}?season=${season}` : href;
+};
 const writeSeason = (season: Season | null) => {
   const url = new URL(window.location.href);
   if (season) url.searchParams.set("season", season);
@@ -43,11 +52,17 @@ export default function ZenSandbox({ variant = "tray" }: { variant?: SandboxVari
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sandboxRef = useRef<Sandbox | null>(null);
   const season = useSyncExternalStore(subscribeSeason, seasonFromUrl, () => null);
+  const router = useRouter();
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const sandbox = createSandbox(canvas, { maxPixelRatio: 1.75, variant, season: seasonFromUrl() ?? undefined });
+    const sandbox = createSandbox(canvas, {
+      maxPixelRatio: 1.75,
+      variant,
+      season: seasonFromUrl() ?? undefined,
+      navigate: (href) => router.push(withSeason(href)),
+    });
     sandboxRef.current = sandbox;
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
@@ -59,7 +74,7 @@ export default function ZenSandbox({ variant = "tray" }: { variant?: SandboxVari
       sandbox.dispose();
       sandboxRef.current = null;
     };
-  }, [variant]);
+  }, [variant, router]);
 
   const pickSeason = (next: Season | null) => {
     sandboxRef.current?.setSeason(next);
@@ -73,25 +88,27 @@ export default function ZenSandbox({ variant = "tray" }: { variant?: SandboxVari
         aria-label={LABELS[variant]}
         className="block h-full w-full touch-none select-none"
       />
-      {variant === "garden" && (
-        <div
-          role="group"
-          aria-label="Season"
-          className="absolute right-4 top-4 flex gap-0.5 rounded-full border border-[#d8cfc1] bg-[#f7f3ec]/85 p-1 text-xs text-[#5a4c40] shadow-sm backdrop-blur"
-        >
-          {SEASONS.map(({ value, label }) => (
-            <button
-              key={label}
-              type="button"
-              aria-pressed={season === value}
-              onClick={() => pickSeason(value)}
-              className="rounded-full px-3 py-1 transition-colors hover:bg-[#ebe3d6] aria-pressed:bg-[#5a4c40] aria-pressed:text-[#f7f3ec]"
+      {variant === "home" && (
+        // The garden's objects as links too, for keyboards and screen readers.
+        <nav aria-label="Garden paths">
+          {Object.values(HOME_PATHS).map(({ href, label }) => (
+            <Link
+              key={href}
+              href={href}
+              className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:rounded-full focus:bg-zen-paper focus:px-3 focus:py-1 focus:text-xs focus:text-zen-ink"
             >
               {label}
-            </button>
+            </Link>
           ))}
-        </div>
+        </nav>
       )}
+      <SegmentedControl
+        label="Season"
+        options={SEASONS}
+        value={season ?? "today"}
+        onValueChange={(value) => pickSeason(isSeason(value) ? value : null)}
+        className="absolute right-4 top-4 shadow-sm backdrop-blur"
+      />
     </>
   );
 }

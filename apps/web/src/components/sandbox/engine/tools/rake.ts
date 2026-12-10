@@ -2,7 +2,7 @@ import * as THREE from "three";
 
 import type { CarveShape } from "../carve";
 import { createWoodTexture } from "../wood";
-import type { GroundFn, Implement } from "./hand";
+import type { GroundFn, Implement, Teeth } from "./hand";
 
 const TINE_COUNT = 5;
 export const TINE_SPACING = 0.032;
@@ -43,6 +43,12 @@ const SHAPE: CarveShape = {
   sideShare: 0.1,
   sideSigma: 0.005,
   kickShare: 0.05,
+};
+
+// Only the tapered tine tips reach the sand; what lies between them slips through.
+const TEETH: Teeth = {
+  centres: Array.from({ length: TINE_COUNT }, (_, i) => (i - (TINE_COUNT - 1) / 2) * TINE_SPACING),
+  halfWidth: (TINE_WIDTH * TINE_TAPER) / 2,
 };
 
 /** Pitch is a rotation of the whole rigid rake about its tine tips; 0 is tines vertical. */
@@ -201,6 +207,7 @@ export function createRake(rest: RakeRest): Rake {
   return {
     object: group,
     shape: SHAPE,
+    teeth: TEETH,
     footprint: { across: HEAD_HALF_WIDTH + 0.01, along: 0.016 },
     lead: 0,
     grabbed: false,

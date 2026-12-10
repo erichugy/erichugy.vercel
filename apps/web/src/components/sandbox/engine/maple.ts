@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
 import { leafColour, type MapleState } from "./season";
+import type { WorkingEdge } from "./tools/hand";
 
 /** Height of whatever lies under (x, z) in box space. */
 type GroundFn = (x: number, z: number) => number;
@@ -22,11 +23,8 @@ export interface Maple {
   readonly obstacle: { x: number; z: number; radius: number };
   /** Box-space points round the top of the crown, to keep in frame. */
   readonly crown: THREE.Vector3[];
-  /**
-   * Pushes fallen leaves along ahead of a rake head working the sand at
-   * (x, z), travelling along `heading`, `halfWidth` either side.
-   */
-  sweep(x: number, z: number, heading: number, halfWidth: number): void;
+  /** Pushes along the fallen leaves a tool's teeth catch; the rest slip between them. */
+  sweep(edge: WorkingEdge): void;
   update(dt: number): void;
   dispose(): void;
 }
@@ -35,6 +33,8 @@ const MOUND_RADIUS = 0.075;
 const TRUNK_HEIGHT = 0.19;
 const RADIAL = 10;
 const LEAF_SIZE = 0.021;
+/** How far a fallen leaf spreads round the point it lies at, as a share of its length. */
+const LEAF_REACH = 0.4;
 // Leaves per unit of a foliage pad's footprint.
 const LEAF_DENSITY = 42000;
 const SEED = 2207;
@@ -388,20 +388,31 @@ export function createMaple(opts: MapleOptions): Maple {
     group,
     obstacle,
     crown: crownPoints,
-    sweep: (x, z, heading, halfWidth) => {
+    sweep: ({ x, z, heading, teeth }) => {
       const dx = Math.sin(heading);
       const dz = Math.cos(heading);
       for (const leaf of lying) {
         const rx = leaf.x - x;
         const rz = leaf.z - z;
         const along = rx * dx + rz * dz;
-        const across = rx * dz - rz * dx;
-        if (Math.abs(across) > halfWidth + 0.008 || along < -0.012 || along > 0.022) continue;
-        // Carried along just ahead of the tines, the way a rake gathers leaves.
-        leaf.x = x + dx * 0.024 + dz * across;
-        leaf.z = z + dz * 0.024 - dx * across;
-        leaf.x = Math.max(-keepIn, Math.min(keepIn, leaf.x));
-        leaf.z = Math.max(-keepIn, Math.min(keepIn, leaf.z));
+        if (along < -0.012 || along > 0.022) continue;
+        let across = rx * dz - rz * dx;
+        let offset = Infinity;
+        for (const centre of teeth.centres) {
+          if (Math.abs(across - centre) < Math.abs(offset)) offset = across - centre;
+        }
+        const overlap = teeth.halfWidth + leaf.scale * LEAF_REACH - Math.abs(offset);
+        if (overlap <= 0) continue;
+        let ahead = along;
+        if (Math.abs(offset) > teeth.halfWidth) {
+          // Clipped by a tooth's side, it is brushed off into the gap beside it.
+          across += Math.sign(offset) * overlap;
+        } else {
+          // Caught square on a tooth, it is carried along just ahead of it.
+          ahead = 0.024;
+        }
+        leaf.x = Math.max(-keepIn, Math.min(keepIn, x + dx * ahead + dz * across));
+        leaf.z = Math.max(-keepIn, Math.min(keepIn, z + dz * ahead - dx * across));
       }
     },
     update: (dt) => {

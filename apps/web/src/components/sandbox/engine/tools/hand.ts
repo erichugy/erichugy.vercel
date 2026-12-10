@@ -23,10 +23,26 @@ export interface HandPose {
   lift: number;
 }
 
+/** The blades of a working edge that touch the sand, each `halfWidth` either side of a centre across the line of travel. */
+export interface Teeth {
+  readonly centres: readonly number[];
+  readonly halfWidth: number;
+}
+
+/** A tool's working edge in the sand, travelling along `heading`. */
+export interface WorkingEdge {
+  x: number;
+  z: number;
+  heading: number;
+  teeth: Teeth;
+}
+
 /** What makes a sand tool itself: its shape in the sand and how it looks in the tray and hand. */
 export interface Implement {
   readonly object: THREE.Object3D;
   readonly shape: CarveShape;
+  /** What of its edge touches the sand; one solid blade the width of `shape` if left out. */
+  readonly teeth?: Teeth;
   /** Half extents of the footprint across and along the heading, kept inside the frame. */
   readonly footprint: { across: number; along: number };
   /** How far ahead of the hand, along the heading, the edge that works the sand sits. */
@@ -88,11 +104,14 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** A sand tool, with where its hand is now in box space. */
 export interface SandTool extends Tool {
   readonly pose: Readonly<HandPose>;
+  /** Where its working edge is in the sand, or null while it is out of the sand. */
+  working(): WorkingEdge | null;
 }
 
 export function createSandTool(id: string, implement: Implement, ctx: SandContext): SandTool {
   const { field } = ctx;
   const { shape, lead, grabbed } = implement;
+  const teeth = implement.teeth ?? { centres: [0], halfWidth: shape.halfWidth };
   const pose: HandPose = { x: 0, z: 0, heading: 0, lift: implement.hoverLift };
   // The heading eases after an aim that eases after the direction of
   // travel, so it swings round without a kick at either end.
@@ -409,6 +428,15 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
   return {
     id,
     pose,
+    working: () => {
+      if (!stroke) return null;
+      return {
+        x: pose.x + Math.sin(pose.heading) * lead,
+        z: pose.z + Math.cos(pose.heading) * lead,
+        heading: pose.heading,
+        teeth,
+      };
+    },
     object: implement.object,
     grabs: grabbed,
     restMatrix: (out) => implement.restMatrix(out),
