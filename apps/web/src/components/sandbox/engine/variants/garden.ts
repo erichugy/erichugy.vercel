@@ -1,6 +1,8 @@
 import * as THREE from "three";
 
+import { createMaple } from "../maple";
 import { createMover } from "../mover";
+import { mapleOn } from "../season";
 import type { Controls, Stage } from "./types";
 import { createSandTool } from "../tools/hand";
 import { createRake } from "../tools/rake";
@@ -13,23 +15,57 @@ const PICK_UP_TIME = 0.45;
 const PUT_DOWN_TIME = 0.4;
 const REDUCED_FLIGHT_TIME = 0.2;
 const TAP_SLOP = 6;
+// Below this the rake's tines are in the sand, working it.
+const WORKING_LIFT = 0.006;
 
 type Press =
   | { kind: "spin"; id: number }
   | { kind: "brush"; id: number }
-  // A touch while holding the rake: a tap sets it down, a drag brushes.
-  | { kind: "touch"; id: number; x: number; y: number; start: PointerInfo; brushing: boolean };
+  // A left press or touch while holding the rake: a click sets it down, a drag brushes.
+  | { kind: "drag"; id: number; x: number; y: number; start: PointerInfo; brushing: boolean };
 
 /**
- * The landing garden: just the box on its turntable with a rake lying in the
- * sand. Click the rake to pick it up and it follows the pointer; hold the
- * right button to brush the sand with it; click again to lay it down.
+ * The landing garden: the box on its turntable, with a maple in the middle
+ * dressed for today's season and a rake lying in the sand. Click the rake
+ * to pick it up and it follows the pointer; drag (or hold the right button)
+ * to brush the sand with it; click again to lay it down.
  */
 export function createGardenControls(stage: Stage): Controls {
   const { canvas, picker, box, turntable } = stage;
   const rake = createRake({ x: 0, z: 0, heading: 0 });
-  const tool = createSandTool("rake", rake, stage.sand);
+  const plant = (day: number) => {
+    const tree = createMaple({
+      state: mapleOn(day),
+      groundAt: stage.sand.groundAt,
+      half: stage.half,
+      reducedMotion: stage.reducedMotion,
+    });
+    box.add(tree.group);
+    return tree;
+  };
+  let maple = plant(stage.day);
+  // The mound is the same size whatever the season, so the rake keeps clear of it all year.
+  const tool = createSandTool("rake", rake, { ...stage.sand, obstacles: [maple.obstacle] });
   stage.scene.add(tool.object);
+
+  // Turns a rake about to be laid down until its handle clears the tree,
+  // the least it can, either way.
+  const clearOfTree = (x: number, z: number, heading: number) => {
+    const { obstacle } = maple;
+    const clear = (h: number) => {
+      const dx = Math.sin(h);
+      const dz = Math.cos(h);
+      const s = Math.max(0, Math.min(rake.reach, (obstacle.x - x) * dx + (obstacle.z - z) * dz));
+      return Math.hypot(x + dx * s - obstacle.x, z + dz * s - obstacle.z) > obstacle.radius + 0.012;
+    };
+    for (let step = 0; step <= 16; step++) {
+      for (const sign of [1, -1]) {
+        const h = heading + sign * step * 0.2;
+        if (clear(h)) return h;
+      }
+    }
+    return heading;
+  };
 
   // Where it lies when set down, in box space, so it turns with the box.
   const at = { ...START };
@@ -57,7 +93,7 @@ export function createGardenControls(stage: Stage): Controls {
     tool.putDown();
     at.x = tool.pose.x;
     at.z = tool.pose.z;
-    at.heading = tool.pose.heading;
+    at.heading = clearOfTree(at.x, at.z, tool.pose.heading);
     rake.lieMatrix(at, stage.sand.groundAt, lying);
     mover.launch(flightTime(PUT_DOWN_TIME));
   };
@@ -89,16 +125,13 @@ export function createGardenControls(stage: Stage): Controls {
         pickUp(p);
         e.preventDefault();
       }
-    } else if (e.pointerType === "mouse") {
-      if (e.button === 2) {
-        press = { kind: "brush", id: e.pointerId };
-        tool.press(p);
-        capture(e);
-      } else if (e.button === 0) {
-        putDown();
-      }
-    } else {
-      press = { kind: "touch", id: e.pointerId, x: e.clientX, y: e.clientY, start: p, brushing: false };
+    } else if (e.button === 2) {
+      press = { kind: "brush", id: e.pointerId };
+      tool.press(p);
+      capture(e);
+    } else if (e.button === 0) {
+      // A trackpad has no easy right button, so a plain drag brushes too.
+      press = { kind: "drag", id: e.pointerId, x: e.clientX, y: e.clientY, start: p, brushing: false };
       capture(e);
     }
     overRake = false;
@@ -120,7 +153,7 @@ export function createGardenControls(stage: Stage): Controls {
           press.brushing = true;
           tool.press(press.start);
         }
-        if (press.brushing) tool.move(p);
+        tool.move(p);
       }
     } else if (!press && e.pointerType !== "touch") {
       if (held) tool.move(p);
@@ -171,13 +204,25 @@ export function createGardenControls(stage: Stage): Controls {
   window.addEventListener("keydown", onKeyDown);
 
   return {
-    update: (dt) => tool.update(dt),
+    update: (dt) => {
+      tool.update(dt);
+      maple.update(dt);
+      const { pose } = tool;
+      if (held && pose.lift < WORKING_LIFT) maple.sweep(pose.x, pose.z, pose.heading, rake.shape.halfWidth);
+    },
     place: (dt) => {
       if (held) tool.heldMatrix(goal);
       else goal.multiplyMatrices(box.matrixWorld, lying);
       mover.place(goal, dt, stage.reducedMotion());
     },
-    bounds: () => [],
+    // A new season grows the tree afresh; the raked sand is left as it is.
+    setDay: (day) => {
+      box.remove(maple.group);
+      maple.dispose();
+      maple = plant(day);
+    },
+    // The crown is round, so it reaches the same however the box has turned.
+    bounds: () => maple.crown,
     dispose: () => {
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
@@ -187,6 +232,7 @@ export function createGardenControls(stage: Stage): Controls {
       canvas.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("keydown", onKeyDown);
       tool.dispose();
+      maple.dispose();
     },
   };
 }

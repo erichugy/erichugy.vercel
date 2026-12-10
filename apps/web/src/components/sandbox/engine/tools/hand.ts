@@ -48,6 +48,8 @@ export interface SandContext {
   inner: number;
   sandLevel: number;
   groundAt: GroundFn;
+  /** Round things standing in the sand, such as a tree's mound, that the tool keeps clear of. */
+  obstacles?: readonly { x: number; z: number; radius: number }[];
   kick(x: number, z: number, dirX: number, dirZ: number, volume: number, speed: number): number;
 }
 
@@ -162,10 +164,22 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
     const { across, along } = implement.footprint;
     const s = Math.abs(Math.sin(heading.value));
     const c = Math.abs(Math.cos(heading.value));
-    return {
+    const at = {
       x: soften(x, half - (along * s + across * c)),
       z: soften(z, half - (along * c + across * s)),
     };
+    // Kept clear of anything standing in the sand by its widest reach, so it
+    // slides round it whichever way it faces.
+    for (const o of ctx.obstacles ?? []) {
+      const dx = at.x - o.x;
+      const dz = at.z - o.z;
+      const d = Math.hypot(dx, dz);
+      const clear = o.radius + across;
+      if (d >= clear) continue;
+      at.x = d > 1e-6 ? o.x + (dx / d) * clear : o.x + clear;
+      at.z = d > 1e-6 ? o.z + (dz / d) * clear : o.z;
+    }
+    return at;
   };
 
   // Slope of the path arriving at point i, per unit of distance along it.

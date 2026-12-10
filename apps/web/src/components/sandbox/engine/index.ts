@@ -7,12 +7,15 @@ import { createSpring, stepSpring } from "./motion";
 import { createFlyingSand } from "./particles";
 import { createPicker } from "./picker";
 import { createHeightTexture, createRestingGrains, createSandSurface } from "./sand";
+import { dayOfYear, type Season, seasonDay } from "./season";
 import type { SandContext } from "./tools/hand";
 import { GROOVE_AMPLITUDE, TINE_SPACING } from "./tools/rake";
 import { createTurntable } from "./turntable";
 import { createGardenControls } from "./variants/garden";
 import { createTrayControls } from "./variants/tray";
 import type { Controls, Stage } from "./variants/types";
+
+export { isSeason, type Season } from "./season";
 
 /** How the visitor plays with the box: the full toolset on a strip, or the bare garden with one rake. */
 export type SandboxVariant = "tray" | "garden";
@@ -25,10 +28,14 @@ const VARIANTS: Record<SandboxVariant, { pattern: RakePattern; controls: (stage:
 export interface SandboxOptions {
   maxPixelRatio?: number;
   variant?: SandboxVariant;
+  /** Shows this season rather than today's. */
+  season?: Season;
 }
 
 export interface Sandbox {
   resize(width: number, height: number): void;
+  /** Shows `season`, or today's when null. */
+  setSeason(season: Season | null): void;
   dispose(): void;
 }
 
@@ -47,6 +54,8 @@ const PARALLAX = (3 * Math.PI) / 180;
 const PORTRAIT = 0.85;
 const PORTRAIT_FILL = 0.9;
 const FRAMING_OMEGA = 6;
+
+const dayFor = (season: Season | null) => (season ? seasonDay(season) : dayOfYear(new Date()));
 
 export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = {}): Sandbox {
   const renderer = new THREE.WebGLRenderer({
@@ -181,6 +190,8 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     turntable,
     sand: sandContext,
     tableY,
+    half: INNER / 2,
+    day: dayFor(opts.season ?? null),
     reducedMotion: () => reducedMotion,
   });
 
@@ -359,7 +370,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     renderer.dispose();
   };
 
-  return { resize, dispose };
+  return { resize, setSeason: (season) => controls.setDay?.(dayFor(season)), dispose };
 }
 
 function createContactShadowTexture() {

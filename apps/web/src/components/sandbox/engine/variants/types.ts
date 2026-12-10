@@ -14,6 +14,10 @@ export interface Stage {
   sand: SandContext;
   /** Height of the table the turntable stands on. */
   tableY: number;
+  /** Half the box's inner width. */
+  half: number;
+  /** Day of the year the garden shows, 0 to 365. */
+  day: number;
   reducedMotion(): boolean;
 }
 
@@ -27,6 +31,8 @@ export interface Controls {
    * with the pointer, for anything meant to stay still on screen.
    */
   place(dt: number, sway: THREE.Matrix4): void;
+  /** Shows the garden as on another day of the year, 0 to 365. */
+  setDay?(day: number): void;
   /** World points beyond the box and its disk that the camera has to keep in view, as they lie at rest. */
   bounds(): THREE.Vector3[];
   dispose(): void;
