@@ -12,7 +12,7 @@ export const TOOLS: readonly Tool[] = [
     title: "Request Bin",
     description:
       "A lightweight request inspection tool that captures incoming HTTP requests and displays them with syntax-highlighted headers, body, and query parameters. Send requests to your unique endpoint and watch them appear in real-time.",
-    href: "/requests",
+    href: "/archived/requests",
     techStack: ["Next.js", "TypeScript", "Zod"],
     icon: "🔍",
     gradient: "from-cyan-500/20 to-blue-500/20",
@@ -21,7 +21,7 @@ export const TOOLS: readonly Tool[] = [
     title: "Stock Sentiment Analyzer",
     description:
       "Enter any stock ticker to fetch the latest news articles via the Alpaca Markets API, run them through Cohere's NLP model to evaluate sentiment, and get a BUY, SELL, or HOLD recommendation with a confidence score.",
-    href: "/projects/trading-bot",
+    href: "/archived/projects/trading-bot",
     techStack: ["Python", "Flask", "Cohere", "Alpaca API"],
     icon: "📈",
     gradient: "from-emerald-500/20 to-teal-500/20",
