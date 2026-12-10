@@ -19,6 +19,7 @@ const SNAP_WINDOW = 0.07;
 const FOLLOW_OMEGA = 24;
 const SNAP_OMEGA = 5;
 const REDUCED_SNAP_OMEGA = 14;
+const DOUBLE_PRESS_MS = 300;
 
 export interface Turntable {
   /** The turning disk, to be added to the box so it turns with it; its top is at `top`. */
@@ -31,11 +32,14 @@ export interface Turntable {
   /** How far the box has been turned from its home view, in radians. */
   angle(): number;
   isTurning(): boolean;
-  press(p: PointerInfo): void;
+  /**
+   * Takes hold of the disk. A second press straight after the first instead
+   * brings the box home, with whatever spin it has flowing into the turn,
+   * and returns false as there is nothing to hold.
+   */
+  press(p: PointerInfo): boolean;
   move(p: PointerInfo): void;
   release(): void;
-  /** Brings the box home, with whatever spin it has flowing into the turn. */
-  reset(): void;
   update(dt: number): void;
   dispose(): void;
 }
@@ -96,6 +100,7 @@ export function createTurntable(top: number, ctx: { reducedMotion(): boolean }):
   let mode: "rest" | "drag" | "coast" | "snap" = "rest";
   let pending = 0;
   let lastX = 0;
+  let lastPress = -Infinity;
 
   const update = (dt: number) => {
     if (dt <= 0) return;
@@ -134,10 +139,18 @@ export function createTurntable(top: number, ctx: { reducedMotion(): boolean }):
     angle: () => shown.value,
     isTurning: () => mode !== "rest" || Math.abs(shown.value - goal.value) > 1e-4,
     press: (p) => {
+      const now = performance.now();
+      const double = now - lastPress < DOUBLE_PRESS_MS;
+      lastPress = double ? -Infinity : now;
+      if (double) {
+        mode = "snap";
+        return false;
+      }
       mode = "drag";
       goal.velocity = 0;
       pending = 0;
       lastX = p.clientX;
+      return true;
     },
     move: (p) => {
       if (mode !== "drag") return;
@@ -150,9 +163,6 @@ export function createTurntable(top: number, ctx: { reducedMotion(): boolean }):
       if (mode !== "drag") return;
       mode = "coast";
       if (ctx.reducedMotion()) goal.velocity = 0;
-    },
-    reset: () => {
-      mode = "snap";
     },
     update,
     dispose: () => {

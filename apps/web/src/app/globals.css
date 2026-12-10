@@ -11,6 +11,15 @@
   --color-heading: #0C1B21;
   --color-body: #3D5A65;
   --color-muted: #6B8892;
+
+  /* Zen garden: warm paper and walnut ink round the sand garden pages. */
+  --color-zen-paper: oklch(96.5% 0.0102 81.8);
+  --color-zen-line: oklch(85.8% 0.0215 79.1);
+  --color-zen-ink: oklch(42.7% 0.0269 62.6);
+  --color-zen-ink-deep: oklch(33.4% 0.022 61.2);
+  --color-zen-mist: oklch(96.2% 0.0086 84.6);
+  --color-zen-haze: oklch(92.9% 0.0132 82.4);
+  --color-zen-dusk: oklch(89% 0.0191 83.1);
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
     "Liberation Mono", monospace;
 }
@@ -32,6 +41,43 @@
 
 body {
   @apply bg-page text-body antialiased;
+}
+
+/* The warm backdrop the zen garden floats on. */
+@utility bg-zen-backdrop {
+  background-image: radial-gradient(
+    ellipse at 50% 45%,
+    var(--color-zen-mist) 0%,
+    var(--color-zen-haze) 55%,
+    var(--color-zen-dusk) 100%
+  );
+}
+
+/* Arc's semantic tokens, mapped onto the zen palette for Arc components on the garden pages. */
+.zen {
+  --foreground: var(--color-zen-ink-deep);
+  --text-muted: var(--color-zen-ink);
+  --border: var(--color-zen-line);
+  --surface: var(--color-zen-paper);
+  --surface-muted: color-mix(in srgb, var(--color-zen-paper) 85%, transparent);
+  --accent: var(--color-zen-ink);
+  --accent-foreground: var(--color-zen-paper);
+  --radius-control: 9999px;
+  --control-height-sm: 1.625rem;
+  --text-control: var(--text-xs);
+  --duration-fast: 150ms;
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --shadow-resting: 0 1px 2px oklch(33.4% 0.022 61.2 / 0.18);
+}
+
+/* Keyboard focus gets a ring; a pointer press does not. */
+.zen :focus-visible {
+  outline: 2px solid var(--color-zen-ink);
+  outline-offset: 2px;
+}
+
+.zen :focus:not(:focus-visible) {
+  outline: none;
 }
 
 /* Ensure smooth scrolling for anchor links */

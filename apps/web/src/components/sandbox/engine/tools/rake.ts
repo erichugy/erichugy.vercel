@@ -2,7 +2,7 @@ import * as THREE from "three";
 
 import type { CarveShape } from "../carve";
 import { createWoodTexture } from "../wood";
-import type { GroundFn, Implement } from "./hand";
+import type { GroundFn, Implement, Teeth } from "./hand";
 
 const TINE_COUNT = 5;
 export const TINE_SPACING = 0.032;
@@ -45,6 +45,12 @@ const SHAPE: CarveShape = {
   kickShare: 0.05,
 };
 
+// Only the tapered tine tips reach the sand; what lies between them slips through.
+const TEETH: Teeth = {
+  centres: Array.from({ length: TINE_COUNT }, (_, i) => (i - (TINE_COUNT - 1) / 2) * TINE_SPACING),
+  halfWidth: (TINE_WIDTH * TINE_TAPER) / 2,
+};
+
 /** Pitch is a rotation of the whole rigid rake about its tine tips; 0 is tines vertical. */
 interface RakePose {
   x: number;
@@ -61,7 +67,14 @@ interface RakeRest {
   heading: number;
 }
 
-export function createRake(rest: RakeRest): Implement {
+export interface Rake extends Implement {
+  /** How far the handle of a rake laid down reaches from its tine tips. */
+  readonly reach: number;
+  /** Box-space transform of the rake laid down with its tine tips at (x, z) and its handle along `heading`. */
+  lieMatrix(at: { x: number; z: number; heading: number }, groundAt: GroundFn, out: THREE.Matrix4): THREE.Matrix4;
+}
+
+export function createRake(rest: RakeRest): Rake {
   const texture = createWoodTexture(
     {
       early: [212, 186, 146],
@@ -194,6 +207,7 @@ export function createRake(rest: RakeRest): Implement {
   return {
     object: group,
     shape: SHAPE,
+    teeth: TEETH,
     footprint: { across: HEAD_HALF_WIDTH + 0.01, along: 0.016 },
     lead: 0,
     grabbed: false,
@@ -201,6 +215,12 @@ export function createRake(rest: RakeRest): Implement {
     carryHeading: 0.55,
     restMatrix: (out) => poseMatrix(restPose, trayGround, out),
     handMatrix: (pose, groundAt, _yaw, out) => poseMatrix({ ...pose, pitch: 0 }, groundAt, out),
+    reach: JOINT_Y + HANDLE_LENGTH,
+    lieMatrix: (at, groundAt, out) => {
+      const pose: RakePose = { ...at, lift: 0, pitch: 0 };
+      pose.pitch = restPitch(pose, groundAt);
+      return poseMatrix(pose, groundAt, out);
+    },
     dispose,
   };
 }
