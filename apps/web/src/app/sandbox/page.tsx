@@ -1,4 +1,4 @@
-import ZenSandbox from "@/components/sandbox/ZenSandbox";
+import ZenSandbox from "@/ui/components/sandbox/ZenSandbox";
 
 export const metadata = {
   title: "Sandbox | Eric Huang",

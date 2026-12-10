@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
-import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
+import SegmentedControl from "@/ui/primitives/segmented-control/segmented-control";
 
 import { createSandbox, HOME_PATHS, isSeason, type Sandbox, type SandboxVariant, type Season } from "./engine";
 
