@@ -43,7 +43,7 @@ export const PROJECTS: readonly Project[] = [
     image: "/trading-bot.png",
     techStack: ["Python", "Flask", "Cohere", "Alpaca API", "BeautifulSoup"],
     primaryCtaLabel: "Try Live Demo",
-    primaryCtaHref: "/projects/trading-bot",
+    primaryCtaHref: "/archived/projects/trading-bot",
     secondaryCtaLabel: "View Code",
     secondaryCtaHref: "https://github.com/eli0009/McHacks10-trading-bot",
     imageBackgroundClassName:
