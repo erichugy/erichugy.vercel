@@ -9,7 +9,9 @@ Project-specific conventions for `apps/web/`.
 ```
 src/
   app/           Next.js App Router (pages + API routes)
-  components/    React components
+  ui/            React UI, by layer (a layer may use the ones below it, never above)
+    primitives/  Self-contained, reusable building blocks with no app context (e.g. the Arc segmented control)
+    components/  Context-aware pieces composed from primitives (e.g. the zen sandbox)
   config/        Feature flags, app configuration
   data/          Static content that populates pages (constants, arrays, metadata)
   services/      Webapp infrastructure (HTTP client, rate limiter, webhook helpers)
@@ -47,12 +49,12 @@ Each service, tool, or domain module follows this pattern:
 
 1. External packages (react, next, zod, axios)
 2. Blank line
-3. Internal imports (@/services/..., @/data/..., @/types/..., @/utils/..., @/tools/..., @/components/..., @/config/...)
+3. Internal imports (@/services/..., @/data/..., @/types/..., @/utils/..., @/tools/..., @/ui/..., @/config/...)
 
 ### Import Rules for tools/
 
 Files inside `tools/<name>/` MUST NOT import from:
-- `@/services/`, `@/data/`, `@/components/`, `@/config/`, `@/types/`
+- `@/services/`, `@/data/`, `@/ui/`, `@/config/`, `@/types/`
 - `next/server` or any Next.js API
 
 Files inside `tools/<name>/` MAY import from:
