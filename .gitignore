@@ -19,3 +19,8 @@ next-env.d.ts
 WARP.md
 
 .ignore.me/
+
+# dotenvx: encrypted env files are committed for the web app; the decryption keys never are.
+!apps/web/.env.production
+!apps/web/.env.development
+.env.keys
