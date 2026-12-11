@@ -17,6 +17,7 @@
     "axios": "^1.13.6",
     "axios-retry": "^4.5.0",
     "next": "^16.1.1",
+    "posthog-js": "^1.458.9",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
     "react-icons": "^5.5.0",

@@ -5,7 +5,8 @@
       "dependsOn": ["^build"],
       "outputs": [".next/**", "!.next/cache/**"],
       "env": [
-        "CONTACT_WEBHOOK_URL"
+        "CONTACT_WEBHOOK_URL",
+        "NEXT_PUBLIC_POSTHOG_KEY"
       ]
     },
     "dev": {
