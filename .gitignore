@@ -20,7 +20,6 @@ WARP.md
 
 .ignore.me/
 
-# dotenvx: encrypted env files are committed for the web app; the decryption keys never are.
-!apps/web/.env.production
-!apps/web/.env.development
+# Local secrets that must never be committed
 .env.keys
+.neon
