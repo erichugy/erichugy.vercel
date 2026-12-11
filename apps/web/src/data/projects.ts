@@ -35,22 +35,6 @@ export const PROJECTS: readonly Project[] = [
     featured: true,
   },
   {
-    title: "Stock Sentiment Analyzer",
-    description:
-      "A hackathon project that fetches news and runs NLP sentiment analysis to generate stock recommendations.",
-    longDescription:
-      "Built at McHacks 10, this tool fetches the latest news articles via the Alpaca Markets API, runs them through Cohere's NLP model to evaluate sentiment, then generates a BUY, SELL, or HOLD recommendation with a confidence score. It includes a live demo backed by real-time analysis.",
-    image: "/trading-bot.png",
-    techStack: ["Python", "Flask", "Cohere", "Alpaca API", "BeautifulSoup"],
-    primaryCtaLabel: "Try Live Demo",
-    primaryCtaHref: "/projects/trading-bot",
-    secondaryCtaLabel: "View Code",
-    secondaryCtaHref: "https://github.com/eli0009/McHacks10-trading-bot",
-    imageBackgroundClassName:
-      "bg-gradient-to-br from-violet-500/80 to-fuchsia-600/80",
-    emoji: "📈",
-  },
-  {
     title: "CC9 — Gesture Censorship",
     description:
       "AI vision pipeline that detects and censors derogatory hand signs in videos in real time.",

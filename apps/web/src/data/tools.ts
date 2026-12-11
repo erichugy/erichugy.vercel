@@ -17,13 +17,4 @@ export const TOOLS: readonly Tool[] = [
     icon: "🔍",
     gradient: "from-cyan-500/20 to-blue-500/20",
   },
-  {
-    title: "Stock Sentiment Analyzer",
-    description:
-      "Enter any stock ticker to fetch the latest news articles via the Alpaca Markets API, run them through Cohere's NLP model to evaluate sentiment, and get a BUY, SELL, or HOLD recommendation with a confidence score.",
-    href: "/projects/trading-bot",
-    techStack: ["Python", "Flask", "Cohere", "Alpaca API"],
-    icon: "📈",
-    gradient: "from-emerald-500/20 to-teal-500/20",
-  },
 ];
