@@ -19,3 +19,5 @@ next-env.d.ts
 WARP.md
 
 .ignore.me/
+
+.sandbox-shots/
