@@ -12,7 +12,6 @@
 
 ```
 apps/web/          Next.js frontend (deployed to Vercel)
-apps/gateway/      Go API gateway
 services/          Backend services
 ```
 

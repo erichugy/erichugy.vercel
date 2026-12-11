@@ -1,3 +1,4 @@
+import os
 import re
 
 from flask import Flask, jsonify, request
@@ -10,6 +11,25 @@ from article import Article
 from typing import List
 
 app = Flask(__name__)
+
+ALLOWED_ORIGINS = {
+    origin.strip()
+    for origin in os.environ.get("ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+}
+
+
+@app.after_request
+def add_cors_headers(response):
+    """Allow the portfolio site to call this service from the browser."""
+    origin = request.headers.get("Origin")
+    if origin and origin in ALLOWED_ORIGINS:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        response.headers["Access-Control-Max-Age"] = "86400"
+        response.headers["Vary"] = "Origin"
+    return response
 
 
 def analyse_news(article_objs: List[Article], fast: bool = False):

@@ -25,9 +25,4 @@ __pycache__/
 .venv/
 *.egg-info/
 
-# Go
-bin/
-*.exe
-apps/gateway/gateway
-
 .ignore.me/

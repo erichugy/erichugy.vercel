@@ -25,8 +25,8 @@ const analysisResultSchema = z.object({
 type _Article = z.infer<typeof articleSchema>;
 type AnalysisResult = z.infer<typeof analysisResultSchema>;
 
-const GATEWAY_URL =
-  process.env.NEXT_PUBLIC_GATEWAY_URL || "http://localhost:8080";
+const TRADING_BOT_URL =
+  process.env.NEXT_PUBLIC_TRADING_BOT_URL || "http://localhost:5000";
 
 function getRecommendationStyle(recommendation: string): string {
   return (
@@ -73,7 +73,7 @@ export default function TradingBotPage() {
 
     try {
       const response = await fetch(
-        `${GATEWAY_URL}/api/services/trading-bot/analyze`,
+        `${TRADING_BOT_URL}/analyze`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
