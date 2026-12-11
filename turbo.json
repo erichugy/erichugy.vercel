@@ -5,11 +5,7 @@
       "dependsOn": ["^build"],
       "outputs": [".next/**", "!.next/cache/**"],
       "env": [
-        "CONTACT_WEBHOOK_URL",
-        "GOOGLE_SERVICE_ACCOUNT_EMAIL",
-        "GOOGLE_PRIVATE_KEY",
-        "GOOGLE_SHEETS_ID",
-        "GOOGLE_SHEETS_TAB_NAME",
+        "CONTACT_WEBHOOK_URL"
       ]
     },
     "dev": {
