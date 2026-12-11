@@ -18,11 +18,4 @@ next-env.d.ts
 .cursor
 WARP.md
 
-# Python
-__pycache__/
-*.pyc
-*.pyo
-.venv/
-*.egg-info/
-
 .ignore.me/

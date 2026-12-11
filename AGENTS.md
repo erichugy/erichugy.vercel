@@ -12,7 +12,6 @@
 
 ```
 apps/web/          Next.js frontend (deployed to Vercel)
-services/          Backend services
 ```
 
 ## Build & Deploy
