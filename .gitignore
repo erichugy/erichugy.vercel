@@ -20,6 +20,8 @@ WARP.md
 
 .ignore.me/
 
+.sandbox-shots/
+
 # Local secrets that must never be committed
 .env.keys
 .neon

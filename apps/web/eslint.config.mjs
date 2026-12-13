@@ -39,6 +39,31 @@ const eslintConfig = [
       ],
     },
   },
+  {
+    // useEffect is a last resort: derive during render, react in event handlers,
+    // read external stores with useSyncExternalStore, and set up DOM-bound
+    // objects in a ref callback that returns its cleanup.
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/app/archived/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "react",
+              importNames: ["useEffect"],
+              message: "Avoid useEffect; see apps/web/AGENTS.md (No useEffect).",
+            },
+          ],
+        },
+      ],
+      "no-restricted-properties": [
+        "error",
+        { object: "React", property: "useEffect", message: "Avoid useEffect; see apps/web/AGENTS.md (No useEffect)." },
+      ],
+    },
+  },
 ];
 
 export default eslintConfig;
