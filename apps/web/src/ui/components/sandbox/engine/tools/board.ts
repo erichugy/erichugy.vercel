@@ -113,9 +113,10 @@ export function createBoard(rest: { x: number; z: number; heading: number }): Im
     // The blade's face, less the round of its bottom edge.
     lead: BLADE_DEPTH / 2 - 0.001,
     front: 0.001,
-    grabbed: true,
-    // Between strokes it rests just clear of the sand rather than held up.
-    hoverLift: 0.005,
+    // Held, it follows the pointer like the rake and stick, a little off
+    // the sand with its leading edge tipped up, and is pressed down to work.
+    grabbed: false,
+    hoverLift: 0.03,
     carryHeading: 0.2,
     restMatrix: (out) => out.compose(position.set(rest.x, 0, rest.z), restQuat, unit),
     handMatrix,
