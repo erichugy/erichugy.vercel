@@ -10,7 +10,7 @@ Project-specific conventions for `apps/web/`.
 src/
   app/           Next.js App Router (pages + API routes)
   ui/            React UI, by layer (a layer may use the ones below it, never above)
-    primitives/  Self-contained, reusable building blocks with no app context (e.g. the Arc segmented control)
+    primitives/  Self-contained, reusable building blocks with no app context (e.g. SegmentedControl)
     components/  Context-aware pieces composed from primitives (e.g. the zen sandbox)
   config/        Feature flags, app configuration
   data/          Static content that populates pages (constants, arrays, metadata)
@@ -19,6 +19,28 @@ src/
   types/         Shared Zod schemas and inferred types
   utils/         Pure functions (no side effects, no state)
 ```
+
+### UI components
+
+- One folder per component, named in PascalCase, with the component in `index.tsx`:
+  `ui/primitives/SegmentedControl/index.tsx`. Named exports, no default export.
+- Style with Tailwind classes in the component. No per-component CSS files or CSS modules;
+  shared tokens live in `app/globals.css`.
+- Primitives read semantic CSS variables (`--foreground`, `--surface-muted`, `--accent`),
+  never raw colors. A page maps them to its palette with a scope class such as `.zen`.
+- A primitive's `className` is for layout (position, margin, width), not for restyling it.
+- Parts that share state are compound components (`SegmentedControl` + `SegmentedControlItem`),
+  not one component fed an options array.
+
+### No useEffect
+
+`useEffect` is banned by lint outside `app/archived/` and `app/valentine-card/`. Instead:
+
+- Values computed from props or state: compute them during render.
+- Responses to a user action: do the work in the event handler.
+- Reading something outside React (the URL, `matchMedia`, a store): `useSyncExternalStore`.
+- Setting up an object bound to a DOM node (a canvas renderer, a `ResizeObserver`): a ref
+  callback that returns its cleanup, wrapped in `useCallback` so it runs once per dependency change.
 
 ### tools/ vs services/
 
