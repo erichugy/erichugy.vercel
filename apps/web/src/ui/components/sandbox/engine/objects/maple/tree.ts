@@ -36,6 +36,8 @@ const LEAF_SIZE = 0.021;
 // Leaves per unit of a foliage pad's footprint.
 const LEAF_DENSITY = 42000;
 const SEED = 2207;
+/** Depth of the snow ridge along the top of a limb, on top of a share of its radius. */
+const SNOW_DEPTH = 0.0018;
 
 interface Pad {
   centre: THREE.Vector3;
@@ -76,11 +78,15 @@ export function createMaple(opts: MapleOptions): Maple {
           .multiplyScalar(Math.cos(a))
           .addScaledVector(frames.binormals[i], Math.sin(a))
           .normalize();
-        positions.push(point.x + normal.x * r, point.y + normal.y * r, point.z + normal.z * r);
+        // Snow lies along the top of every limb, banked up above the bark so
+        // even the finest twigs carry a white ridge.
+        const cover = state.snow * THREE.MathUtils.smoothstep(normal.y, -0.15, 0.45);
+        const lift = cover * (SNOW_DEPTH + r * 0.6);
+        positions.push(point.x + normal.x * r, point.y + normal.y * r + lift, point.z + normal.z * r);
         normals.push(normal.x, normal.y, normal.z);
-        // Smooth grey-brown bark, mottled, with snow lying on what faces up.
+        // Smooth grey-brown bark, mottled, under whatever snow there is.
         colour.copy(barkDark).lerp(barkLight, 0.5 + 0.5 * Math.sin(t * 17 + a * 3 + start));
-        colour.lerp(snowWhite, state.snow * 0.9 * THREE.MathUtils.smoothstep(normal.y, 0.25, 0.7));
+        colour.lerp(snowWhite, Math.min(1, cover * 1.4));
         colours.push(colour.r, colour.g, colour.b);
       }
     }
@@ -203,7 +209,7 @@ export function createMaple(opts: MapleOptions): Maple {
   const mossGeometry = new THREE.SphereGeometry(MOUND_RADIUS, 40, 10, 0, Math.PI * 2, 0, Math.PI / 2);
   mossGeometry.scale(1, 0.28, 1);
   const mossColour = new THREE.Color("#5c6d38").lerp(new THREE.Color("#6d6a4c"), 1 - state.leaves);
-  mossColour.lerp(snowWhite, state.snow * 0.75);
+  mossColour.lerp(snowWhite, state.snow);
   const mossMaterial = new THREE.MeshStandardMaterial({ color: mossColour, roughness: 1 });
   const moss = new THREE.Mesh(mossGeometry, mossMaterial);
   moss.receiveShadow = true;
