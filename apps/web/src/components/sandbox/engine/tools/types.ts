@@ -26,7 +26,8 @@ export interface Tool {
   restMatrix(out: THREE.Matrix4): void;
   /** Where it is while held, in world space. */
   heldMatrix(out: THREE.Matrix4): void;
-  pickUp(p: PointerInfo): void;
+  /** Box-space `heading` to hold it at; by default it is carried at its own. */
+  pickUp(p: PointerInfo, heading?: number): void;
   putDown(): void;
   /** Whether a press at `p` works the tool; otherwise the press puts it down. */
   accepts(p: PointerInfo): boolean;

@@ -23,10 +23,26 @@ export interface HandPose {
   lift: number;
 }
 
+/** The blades of a working edge that touch the sand, each `halfWidth` either side of a centre across the line of travel. */
+export interface Teeth {
+  readonly centres: readonly number[];
+  readonly halfWidth: number;
+}
+
+/** A tool's working edge in the sand, travelling along `heading`. */
+export interface WorkingEdge {
+  x: number;
+  z: number;
+  heading: number;
+  teeth: Teeth;
+}
+
 /** What makes a sand tool itself: its shape in the sand and how it looks in the tray and hand. */
 export interface Implement {
   readonly object: THREE.Object3D;
   readonly shape: CarveShape;
+  /** What of its edge touches the sand; one solid blade the width of `shape` if left out. */
+  readonly teeth?: Teeth;
   /** Half extents of the footprint across and along the heading, kept inside the frame. */
   readonly footprint: { across: number; along: number };
   /** How far ahead of the hand, along the heading, the edge that works the sand sits. */
@@ -48,6 +64,8 @@ export interface SandContext {
   inner: number;
   sandLevel: number;
   groundAt: GroundFn;
+  /** Round things standing in the sand, such as a tree's mound, that the tool keeps clear of. */
+  obstacles?: readonly { x: number; z: number; radius: number }[];
   kick(x: number, z: number, dirX: number, dirZ: number, volume: number, speed: number): number;
 }
 
@@ -83,9 +101,17 @@ interface PathPoint {
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
-export function createSandTool(id: string, implement: Implement, ctx: SandContext): Tool {
+/** A sand tool, with where its hand is now in box space. */
+export interface SandTool extends Tool {
+  readonly pose: Readonly<HandPose>;
+  /** Where its working edge is in the sand, or null while it is out of the sand. */
+  working(): WorkingEdge | null;
+}
+
+export function createSandTool(id: string, implement: Implement, ctx: SandContext): SandTool {
   const { field } = ctx;
   const { shape, lead, grabbed } = implement;
+  const teeth = implement.teeth ?? { centres: [0], halfWidth: shape.halfWidth };
   const pose: HandPose = { x: 0, z: 0, heading: 0, lift: implement.hoverLift };
   // The heading eases after an aim that eases after the direction of
   // travel, so it swings round without a kick at either end.
@@ -157,10 +183,22 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
     const { across, along } = implement.footprint;
     const s = Math.abs(Math.sin(heading.value));
     const c = Math.abs(Math.cos(heading.value));
-    return {
+    const at = {
       x: soften(x, half - (along * s + across * c)),
       z: soften(z, half - (along * c + across * s)),
     };
+    // Kept clear of anything standing in the sand by its widest reach, so it
+    // slides round it whichever way it faces.
+    for (const o of ctx.obstacles ?? []) {
+      const dx = at.x - o.x;
+      const dz = at.z - o.z;
+      const d = Math.hypot(dx, dz);
+      const clear = o.radius + across;
+      if (d >= clear) continue;
+      at.x = d > 1e-6 ? o.x + (dx / d) * clear : o.x + clear;
+      at.z = d > 1e-6 ? o.z + (dz / d) * clear : o.z;
+    }
+    return at;
   };
 
   // Slope of the path arriving at point i, per unit of distance along it.
@@ -389,6 +427,16 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
 
   return {
     id,
+    pose,
+    working: () => {
+      if (!stroke) return null;
+      return {
+        x: pose.x + Math.sin(pose.heading) * lead,
+        z: pose.z + Math.cos(pose.heading) * lead,
+        heading: pose.heading,
+        teeth,
+      };
+    },
     object: implement.object,
     grabs: grabbed,
     restMatrix: (out) => implement.restMatrix(out),
@@ -397,9 +445,9 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
       out.elements[13] = ground.value + pose.lift;
       out.premultiply(ctx.box.matrixWorld);
     },
-    pickUp: (p) => {
+    pickUp: (p, at) => {
       drop();
-      const carried = implement.carryHeading - ctx.box.rotation.y;
+      const carried = at ?? implement.carryHeading - ctx.box.rotation.y;
       Object.assign(heading, { value: carried, aim: carried, goal: carried });
       for (const spring of [lift, liftAim]) Object.assign(spring, { value: implement.hoverLift, velocity: 0 });
       grip.x = 0;
