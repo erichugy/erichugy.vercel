@@ -210,6 +210,8 @@ export function createRake(rest: RakeRest): Rake {
     teeth: TEETH,
     footprint: { across: HEAD_HALF_WIDTH + 0.01, along: 0.016 },
     lead: 0,
+    // Leaves ride a little way ahead of the tines, on the sand the head heaps up.
+    front: 0.016,
     grabbed: false,
     hoverLift: 0.075,
     carryHeading: 0.55,

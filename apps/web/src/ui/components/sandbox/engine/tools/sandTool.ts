@@ -371,6 +371,7 @@ export function createSandTool(id: string, implement: Implement, ctx: SandContex
         z: pose.z + Math.cos(pose.heading) * lead,
         heading: pose.heading,
         teeth,
+        front: implement.front,
       };
     },
     object: implement.object,

@@ -73,14 +73,16 @@ export function createFallenLeaves(opts: FallenLeavesOptions): FallenLeaves {
   return {
     mesh,
     place,
-    sweep: ({ x, z, heading, teeth }) => {
+    sweep: ({ x, z, heading, teeth, front }) => {
       const dx = Math.sin(heading);
       const dz = Math.cos(heading);
       for (const leaf of lying) {
         const rx = leaf.x - x;
         const rz = leaf.z - z;
         const along = rx * dx + rz * dz;
-        if (along < -0.012 || along > 0.022) continue;
+        // Pushed, a leaf rides with its near edge against the tool's front.
+        const pushed = front + leaf.scale * LEAF_REACH;
+        if (along < -0.012 || along > pushed - 0.002) continue;
         let across = rx * dz - rz * dx;
         let offset = Infinity;
         for (const centre of teeth.centres) {
@@ -93,8 +95,8 @@ export function createFallenLeaves(opts: FallenLeavesOptions): FallenLeaves {
           // Clipped by a tooth's side, it is brushed off into the gap beside it.
           across += Math.sign(offset) * overlap;
         } else {
-          // Caught square on a tooth, it is carried along just ahead of it.
-          ahead = 0.024;
+          // Caught square on a tooth, it is carried along against it.
+          ahead = pushed;
         }
         leaf.x = Math.max(-opts.keepIn, Math.min(opts.keepIn, x + dx * ahead + dz * across));
         leaf.z = Math.max(-opts.keepIn, Math.min(opts.keepIn, z + dz * ahead - dx * across));

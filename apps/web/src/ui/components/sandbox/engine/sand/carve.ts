@@ -7,6 +7,8 @@ export interface CarveShape {
   edge: number;
   /** Height the sand is set to at lateral offset `u` from the tool's centre line. */
   profile(level: number, u: number): number;
+  /** Where the berm of pushed sand peaks, in grid cells ahead of the edge; 2.6 if left out. */
+  bermAhead?: number;
   /** Shares of the carried sand dropped in the berm ahead and along both sides each step. */
   bermShare: number;
   sideShare: number;
@@ -172,7 +174,7 @@ function spreadLoad(
   const half = field.size / 2;
   const nx = dz;
   const nz = -dx;
-  const bermCenter = 2.6 * cell;
+  const bermCenter = (shape.bermAhead ?? 2.6) * cell;
   const bermSigma = 1.4 * cell;
   const sideSigma = shape.sideSigma;
   const sideCenter = shape.halfWidth + sideSigma * 1.6;
