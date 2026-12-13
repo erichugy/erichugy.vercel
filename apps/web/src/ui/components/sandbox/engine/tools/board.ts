@@ -17,6 +17,8 @@ const SHAPE: CarveShape = {
   halfWidth: BLADE_WIDTH / 2 - 0.002,
   edge: 0.012,
   profile: (level) => level,
+  // Banked up hard against the blade's face, not a finger's width in front of it.
+  bermAhead: 1.4,
   bermShare: 0.4,
   sideShare: 0.12,
   sideSigma: 0.006,
@@ -108,10 +110,13 @@ export function createBoard(rest: { x: number; z: number; heading: number }): Im
     object: group,
     shape: SHAPE,
     footprint: { across: BLADE_WIDTH / 2 + 0.002, along: BLADE_DEPTH / 2 + 0.002 },
-    lead: BLADE_DEPTH / 2 - 0.004,
-    grabbed: true,
-    // Between strokes it rests just clear of the sand rather than held up.
-    hoverLift: 0.005,
+    // The blade's face, less the round of its bottom edge.
+    lead: BLADE_DEPTH / 2 - 0.001,
+    front: 0.001,
+    // Held, it follows the pointer like the rake and stick, a little off
+    // the sand with its leading edge tipped up, and is pressed down to work.
+    grabbed: false,
+    hoverLift: 0.03,
     carryHeading: 0.2,
     restMatrix: (out) => out.compose(position.set(rest.x, 0, rest.z), restQuat, unit),
     handMatrix,

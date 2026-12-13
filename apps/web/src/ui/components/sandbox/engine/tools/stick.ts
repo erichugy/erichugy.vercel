@@ -31,6 +31,8 @@ const SHAPE: CarveShape = {
     const groove = a < GROOVE_RADIUS ? GROOVE_DEPTH * (0.5 + 0.5 * Math.cos((a / GROOVE_RADIUS) * Math.PI)) : 0;
     return level + SHOULDER - groove;
   },
+  // Heaped right at the point, which is only a few millimetres across.
+  bermAhead: 1.2,
   bermShare: 0.12,
   sideShare: 0.35,
   sideSigma: 0.004,
@@ -76,6 +78,7 @@ export function createStick(rest: { x: number; z: number; heading: number }): Im
     shape: SHAPE,
     footprint: { across: FOOTPRINT_HALF_WIDTH + 0.004, along: 0.008 },
     lead: 0,
+    front: RADIUS / 2,
     grabbed: false,
     hoverLift: 0.035,
     carryHeading: LEAN_HEADING,

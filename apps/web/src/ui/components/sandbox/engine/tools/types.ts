@@ -34,6 +34,8 @@ export interface WorkingEdge {
   z: number;
   heading: number;
   teeth: Teeth;
+  /** How far the tool's body reaches ahead of the edge; whatever it pushes rides against this. */
+  front: number;
 }
 
 /** What makes a sand tool itself: its shape in the sand and how it looks in the tray and hand. */
@@ -46,6 +48,8 @@ export interface Implement {
   readonly footprint: { across: number; along: number };
   /** How far ahead of the hand, along the heading, the edge that works the sand sits. */
   readonly lead: number;
+  /** How far its body reaches ahead of that edge; what it pushes rides against this. */
+  readonly front: number;
   /** Grabbed and dragged by its own body rather than following the pointer about. */
   readonly grabbed: boolean;
   readonly hoverLift: number;
