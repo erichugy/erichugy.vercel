@@ -1,12 +1,18 @@
 "use client";
 
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useRef, useSyncExternalStore } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useLayoutEffect, useRef } from "react";
 
 import { SegmentedControl, SegmentedControlItem } from "@/ui/primitives/SegmentedControl";
 
-import { createSandbox, HOME_PATHS, isSeason, type Sandbox, type SandboxVariant, type Season } from "./engine";
+import { createSandbox, isSeason, type Sandbox, type SandboxVariant, type Season } from "./engine";
+import { readSeason, useSeason, withSeason, writeSeason } from "./season";
+
+/** Which page of the garden each route shows; the box stays put while it changes between them. */
+const VARIANT_AT: Record<string, SandboxVariant> = {
+  "/": "home",
+  "/sandbox": "tray",
+};
 
 const LABELS: Record<SandboxVariant, string> = {
   home: "Zen garden with a maple tree in the middle. Each object in the garden leads somewhere: the rake leads to the sandbox. Drag the wooden disk to turn the garden.",
@@ -22,45 +28,25 @@ const SEASONS: { value: Season | "today"; label: string }[] = [
   { value: "winter", label: "Winter" },
 ];
 
-// The season shown lives in the URL (`?season=autumn`), so a reload or a
-// shared link keeps it.
-const seasonListeners = new Set<() => void>();
-const seasonFromUrl = () => {
-  const season = new URLSearchParams(window.location.search).get("season");
-  return isSeason(season) ? season : null;
-};
-const subscribeSeason = (listener: () => void) => {
-  seasonListeners.add(listener);
-  return () => {
-    seasonListeners.delete(listener);
-  };
-};
-// A path keeps the season being shown, so the next page shows it too.
-const withSeason = (href: string) => {
-  const season = seasonFromUrl();
-  return season ? `${href}?season=${season}` : href;
-};
-const writeSeason = (season: Season | null) => {
-  const url = new URL(window.location.href);
-  if (season) url.searchParams.set("season", season);
-  else url.searchParams.delete("season");
-  window.history.replaceState(null, "", url);
-  for (const listener of seasonListeners) listener();
-};
-
-export default function ZenSandbox({ variant = "tray" }: { variant?: SandboxVariant }) {
+/**
+ * The garden's box, shared by every route under it. It lives in their
+ * layout, so moving between them turns the same box into the next page's
+ * rather than starting a new one.
+ */
+export default function ZenSandbox() {
   const sandboxRef = useRef<Sandbox | null>(null);
-  const season = useSyncExternalStore(subscribeSeason, seasonFromUrl, () => null);
+  const season = useSeason();
   const router = useRouter();
+  const variant = VARIANT_AT[usePathname()] ?? "home";
 
   // The canvas owns the sandbox: it is built when the canvas mounts and disposed when it unmounts.
   const mountSandbox = useCallback(
     (canvas: HTMLCanvasElement) => {
       const sandbox = createSandbox(canvas, {
         maxPixelRatio: 1.75,
-        variant,
-        season: seasonFromUrl() ?? undefined,
-        navigate: (href) => router.push(withSeason(href)),
+        variant: VARIANT_AT[window.location.pathname] ?? "home",
+        season: readSeason() ?? undefined,
+        navigate: (href) => router.push(withSeason(href, readSeason())),
       });
       sandboxRef.current = sandbox;
       const observer = new ResizeObserver(([entry]) => {
@@ -74,13 +60,17 @@ export default function ZenSandbox({ variant = "tray" }: { variant?: SandboxVari
         sandboxRef.current = null;
       };
     },
-    [variant, router],
+    [router],
   );
 
-  const pickSeason = (next: Season | null) => {
-    sandboxRef.current?.setSeason(next);
-    writeSeason(next);
-  };
+  // A new route turns the box into its page, and a new season (picked, or
+  // come back to with the back button) regrows the tree, before the frame is painted.
+  useLayoutEffect(() => {
+    sandboxRef.current?.setVariant(variant);
+  }, [variant]);
+  useLayoutEffect(() => {
+    sandboxRef.current?.setSeason(season);
+  }, [season]);
 
   return (
     <>
@@ -89,24 +79,10 @@ export default function ZenSandbox({ variant = "tray" }: { variant?: SandboxVari
         aria-label={LABELS[variant]}
         className="block h-full w-full touch-none select-none"
       />
-      {variant === "home" && (
-        // The garden's objects as links too, for keyboards and screen readers.
-        <nav aria-label="Garden paths">
-          {Object.values(HOME_PATHS).map(({ href, label }) => (
-            <Link
-              key={href}
-              href={href}
-              className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:rounded-full focus:bg-zen-paper focus:px-3 focus:py-1 focus:text-xs focus:text-zen-ink"
-            >
-              {label}
-            </Link>
-          ))}
-        </nav>
-      )}
       <SegmentedControl
         label="Season"
         value={season ?? "today"}
-        onValueChange={(value) => pickSeason(isSeason(value) ? value : null)}
+        onValueChange={(value) => writeSeason(isSeason(value) ? value : null)}
         className="absolute right-4 top-4 shadow-sm backdrop-blur"
       >
         {SEASONS.map(({ value, label }) => (

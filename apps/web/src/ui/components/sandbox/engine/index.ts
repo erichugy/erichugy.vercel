@@ -5,13 +5,13 @@ import { createSpring, stepSpring } from "./lib/motion";
 import { dayOfYear, type Season, seasonDay } from "./lib/season";
 import { createGarden } from "./objects/garden";
 import { createMapleObject } from "./objects/maple";
-import { createHeightField, rakePattern, type RakePattern } from "./sand/heightField";
+import { createHeightField, rakePattern } from "./sand/heightField";
 import { createFlyingSand } from "./sand/particles";
 import { createHeightTexture, createRestingGrains, createSandSurface } from "./sand/surface";
 import { createFrame } from "./stage/frame";
 import { createPicker } from "./stage/picker";
 import { createTurntable } from "./stage/turntable";
-import type { Controls, Stage } from "./stage/types";
+import type { Controls, CreateControls, Stage } from "./stage/types";
 import { GROOVE_AMPLITUDE, TINE_SPACING } from "./tools/rake";
 import type { SandContext } from "./tools/types";
 import { createHomeControls } from "./variants/home";
@@ -27,9 +27,9 @@ export { type GardenPath, HOME_PATHS } from "./variants/home";
  */
 export type SandboxVariant = "home" | "tray";
 
-const VARIANTS: Record<SandboxVariant, { pattern: RakePattern; controls: (stage: Stage) => Controls }> = {
-  home: { pattern: "rings", controls: createHomeControls },
-  tray: { pattern: "rings", controls: createTrayControls },
+const VARIANTS: Record<SandboxVariant, CreateControls> = {
+  home: createHomeControls,
+  tray: createTrayControls,
 };
 
 export interface SandboxOptions {
@@ -43,6 +43,8 @@ export interface SandboxOptions {
 
 export interface Sandbox {
   resize(width: number, height: number): void;
+  /** Turns the box into another page's, carrying shared things across and gliding the camera to the new view. */
+  setVariant(variant: SandboxVariant): void;
   /** Shows `season`, or today's when null. */
   setSeason(season: Season | null): void;
   dispose(): void;
@@ -63,6 +65,10 @@ const PARALLAX = (3 * Math.PI) / 180;
 const PORTRAIT = 0.85;
 const PORTRAIT_FILL = 0.9;
 const FRAMING_OMEGA = 6;
+// While the page changes, the camera glides to its new view more slowly,
+// so the move reads as a journey rather than a cut.
+const JOURNEY_OMEGA = 2.6;
+const JOURNEY_TIME = 1.8;
 
 const dayFor = (season: Season | null) => (season ? seasonDay(season) : dayOfYear(new Date()));
 
@@ -108,7 +114,8 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
   scene.add(sun);
   scene.add(new THREE.HemisphereLight(0xf6f1e8, 0xd8cdbb, 0.35));
 
-  const variant = VARIANTS[opts.variant ?? "tray"];
+  let variant = opts.variant ?? "tray";
+  let day = dayFor(opts.season ?? null);
   const box = new THREE.Group();
   box.rotation.y = BOX_YAW;
   scene.add(box);
@@ -157,7 +164,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
   box.add(frame.group);
 
   const field = createHeightField(GRID, INNER);
-  rakePattern(field, variant.pattern, SAND_LEVEL, GROOVE_AMPLITUDE, TINE_SPACING);
+  rakePattern(field, "rings", SAND_LEVEL, GROOVE_AMPLITUDE, TINE_SPACING);
   const heightTexture = createHeightTexture(field);
   const sand = createSandSurface(field, heightTexture);
   box.add(sand.mesh);
@@ -177,7 +184,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
   // Everything standing in the sand. Every page has the same garden; only
   // the controls round it differ.
   const garden = createGarden(
-    { box, groundAt, half: INNER / 2, day: dayFor(opts.season ?? null), reducedMotion: () => reducedMotion },
+    { box, groundAt, half: INNER / 2, day, reducedMotion: () => reducedMotion },
     [createMapleObject],
   );
 
@@ -200,7 +207,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     outer: OUTER,
     disk: { level: FRAME.bottom, radius: turntable.radius },
   });
-  const controls = variant.controls({
+  const stage: Stage = {
     canvas,
     scene,
     box,
@@ -212,7 +219,11 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     half: INNER / 2,
     navigate: (href) => (opts.navigate ? opts.navigate(href) : window.location.assign(href)),
     reducedMotion: () => reducedMotion,
-  });
+  };
+  let controls = VARIANTS[variant](stage, null);
+  // Earlier pages' controls, still on their way out.
+  let leaving: Controls[] = [];
+  let journey = 0;
 
   // --- Camera framing -----------------------------------------------------
   let viewW = 1;
@@ -347,15 +358,22 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     }
     if (field.consumeChanged()) heightTexture.needsUpdate = true;
 
-    stepSpring(framing.distance, framingGoal.distance, FRAMING_OMEGA, dt);
-    stepSpring(framing.shiftX, framingGoal.shiftX, FRAMING_OMEGA, dt);
-    stepSpring(framing.shiftY, framingGoal.shiftY, FRAMING_OMEGA, dt);
+    journey = Math.max(0, journey - dt);
+    const framingOmega = journey > 0 && !reducedMotion ? JOURNEY_OMEGA : FRAMING_OMEGA;
+    stepSpring(framing.distance, framingGoal.distance, framingOmega, dt);
+    stepSpring(framing.shiftX, framingGoal.shiftX, framingOmega, dt);
+    stepSpring(framing.shiftY, framingGoal.shiftY, framingOmega, dt);
     // Parallax would fight the turn the hand is making, so it fades out meanwhile.
     stepSpring(parallax.weight, reducedMotion || turntable.isTurning() ? 0 : 1, 5, dt);
     stepSpring(parallax.x, parallax.tx, 3, dt);
     stepSpring(parallax.y, parallax.ty, 3, dt);
     applyCamera();
     controls.place(dt, sway);
+    for (const old of leaving) old.place(dt, sway);
+    if (leaving.some((old) => old.gone())) {
+      for (const old of leaving) if (old.gone()) old.dispose();
+      leaving = leaving.filter((old) => !old.gone());
+    }
     renderer.render(scene, camera);
   };
 
@@ -374,6 +392,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     reducedQuery.removeEventListener("change", onReducedChange);
     canvas.removeEventListener("pointermove", onPointerMove);
     controls.dispose();
+    for (const old of leaving) old.dispose();
     garden.dispose();
     turntable.dispose();
     sand.dispose();
@@ -391,7 +410,23 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     renderer.dispose();
   };
 
-  return { resize, setSeason: (season) => garden.setDay(dayFor(season)), dispose };
+  const setVariant = (next: SandboxVariant) => {
+    if (next === variant) return;
+    variant = next;
+    const handover = controls.leave();
+    leaving.push(controls);
+    controls = VARIANTS[next](stage, handover);
+    journey = JOURNEY_TIME;
+    fitCamera();
+  };
+
+  const setSeason = (season: Season | null) => {
+    if (dayFor(season) === day) return;
+    day = dayFor(season);
+    garden.setDay(day);
+  };
+
+  return { resize, setVariant, setSeason, dispose };
 }
 
 function createContactShadowTexture() {
