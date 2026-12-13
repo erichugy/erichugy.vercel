@@ -1,8 +1,8 @@
 import * as THREE from "three";
 
-import type { CarveShape } from "../carve";
-import { createWoodTexture } from "../wood";
-import type { GroundFn, Implement, Teeth } from "./hand";
+import type { GroundFn, Implement, Teeth } from "./types";
+import { createWoodTexture } from "../lib/wood";
+import type { CarveShape } from "../sand/carve";
 
 const TINE_COUNT = 5;
 export const TINE_SPACING = 0.032;

@@ -1,10 +1,11 @@
 import type * as THREE from "three";
 
-import type { Picker } from "../picker";
-import type { SandContext } from "../tools/hand";
-import type { Turntable } from "../turntable";
+import type { Picker } from "./picker";
+import type { Turntable } from "./turntable";
+import type { Garden } from "../objects/garden";
+import type { SandContext } from "../tools/types";
 
-/** What every variant is built on: the box on its turntable, with the sand in it. */
+/** What every variant is built on: the box on its turntable, with the sand and the garden's objects in it. */
 export interface Stage {
   canvas: HTMLCanvasElement;
   scene: THREE.Scene;
@@ -12,12 +13,11 @@ export interface Stage {
   picker: Picker;
   turntable: Turntable;
   sand: SandContext;
+  garden: Garden;
   /** Height of the table the turntable stands on. */
   tableY: number;
   /** Half the box's inner width. */
   half: number;
-  /** Day of the year the garden shows, 0 to 365. */
-  day: number;
   reducedMotion(): boolean;
   /** Takes the visitor to another page of the site. */
   navigate(href: string): void;
@@ -33,8 +33,6 @@ export interface Controls {
    * with the pointer, for anything meant to stay still on screen.
    */
   place(dt: number, sway: THREE.Matrix4): void;
-  /** Shows the garden as on another day of the year, 0 to 365. */
-  setDay?(day: number): void;
   /** World points beyond the box and its disk that the camera has to keep in view, as they lie at rest. */
   bounds(): THREE.Vector3[];
   dispose(): void;

@@ -1,11 +1,11 @@
 import * as THREE from "three";
 
-import { createSpring, type Spring, stepSpring } from "./motion";
 import { createMover, type Mover } from "./mover";
-import type { Picker } from "./picker";
-import type { PointerInfo, Tool } from "./tools/types";
 import { type Tray, TRAY_HALF } from "./tray";
-import type { Turntable } from "./turntable";
+import type { Tool } from "./types";
+import { createSpring, type Spring, stepSpring } from "../lib/motion";
+import type { Picker, PointerInfo } from "../stage/picker";
+import type { Turntable } from "../stage/turntable";
 
 interface ToolkitOptions {
   canvas: HTMLCanvasElement;

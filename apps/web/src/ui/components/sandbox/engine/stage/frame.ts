@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-import { createWoodTexture } from "./wood";
+import { createWoodTexture } from "../lib/wood";
 
 export interface FrameSpec {
   inner: number;

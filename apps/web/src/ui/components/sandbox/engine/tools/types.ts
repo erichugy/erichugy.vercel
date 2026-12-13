@@ -1,15 +1,73 @@
 import type * as THREE from "three";
 
-/** Where the pointer is, as each tool needs it. */
-export interface PointerInfo {
-  clientX: number;
-  /** Canvas width in CSS pixels, so drags can be measured as a share of the view. */
-  width: number;
-  /** The pointer ray's hit on the sand plane, in box space; null when it misses the plane. */
-  local: { x: number; z: number } | null;
-  /** Whether the pointer is over the box (sand or frame) rather than the table. */
-  inBox: boolean;
+import type { CarveShape } from "../sand/carve";
+import type { HeightField } from "../sand/heightField";
+import type { PointerInfo } from "../stage/picker";
+
+/** Something round standing in the sand, such as a tree's mound, that a tool keeps clear of. */
+export interface Obstacle {
+  x: number;
+  z: number;
+  radius: number;
 }
+
+/** Height of whatever would hold a tool up at (x, z): sand, the frame top, or the table. */
+export type GroundFn = (x: number, z: number) => number;
+
+/** A held sand tool in box space; `heading` is the direction it last worked the sand in. */
+export interface HandPose {
+  x: number;
+  z: number;
+  heading: number;
+  lift: number;
+}
+
+/** The blades of a working edge that touch the sand, each `halfWidth` either side of a centre across the line of travel. */
+export interface Teeth {
+  readonly centres: readonly number[];
+  readonly halfWidth: number;
+}
+
+/** A tool's working edge in the sand, travelling along `heading`. */
+export interface WorkingEdge {
+  x: number;
+  z: number;
+  heading: number;
+  teeth: Teeth;
+}
+
+/** What makes a sand tool itself: its shape in the sand and how it looks in the tray and hand. */
+export interface Implement {
+  readonly object: THREE.Object3D;
+  readonly shape: CarveShape;
+  /** What of its edge touches the sand; one solid blade the width of `shape` if left out. */
+  readonly teeth?: Teeth;
+  /** Half extents of the footprint across and along the heading, kept inside the frame. */
+  readonly footprint: { across: number; along: number };
+  /** How far ahead of the hand, along the heading, the edge that works the sand sits. */
+  readonly lead: number;
+  /** Grabbed and dragged by its own body rather than following the pointer about. */
+  readonly grabbed: boolean;
+  readonly hoverLift: number;
+  /** World heading the tool is carried at when first picked up. */
+  readonly carryHeading: number;
+  restMatrix(out: THREE.Matrix4): void;
+  /** Box-space transform for `pose`; `yaw` is the box's world yaw. */
+  handMatrix(pose: HandPose, groundAt: GroundFn, yaw: number, out: THREE.Matrix4): void;
+  dispose(): void;
+}
+
+export interface SandContext {
+  field: HeightField;
+  box: THREE.Object3D;
+  inner: number;
+  sandLevel: number;
+  groundAt: GroundFn;
+  /** Round things standing in the sand, such as a tree's mound, that the tool keeps clear of. */
+  obstacles?: readonly Obstacle[];
+  kick(x: number, z: number, dirX: number, dirZ: number, volume: number, speed: number): number;
+}
+
 
 /**
  * A tool lying in the tray. The toolkit owns which tool is held and animates

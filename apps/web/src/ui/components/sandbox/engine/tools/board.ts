@@ -1,9 +1,9 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 
-import type { CarveShape } from "../carve";
-import { createWoodTexture } from "../wood";
-import type { GroundFn, Implement } from "./hand";
+import type { GroundFn, Implement } from "./types";
+import { createWoodTexture } from "../lib/wood";
+import type { CarveShape } from "../sand/carve";
 
 const BLADE_WIDTH = 0.18;
 const BLADE_DEPTH = 0.07;

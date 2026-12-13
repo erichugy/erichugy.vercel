@@ -32,6 +32,23 @@ src/
 - Parts that share state are compound components (`SegmentedControl` + `SegmentedControlItem`),
   not one component fed an options array.
 
+### Sandbox engine (`ui/components/sandbox/engine/`)
+
+Plain three.js behind one `<ZenSandbox>`; `index.ts` builds the scene and runs the loop.
+
+```
+sand/      the sand bed: height field, carving, its surface, flying grains
+stage/     what every page has: the box frame, the turntable, the pointer picker, and the Stage/Controls contracts
+objects/   things standing or lying in the sand (the maple, later rocks, lanterns…), each a GardenObject
+tools/     things you hold and drag through the sand (rake, stick, board), the tray they lie on, and their contracts
+variants/  what each page adds round the garden: `home` (objects as links) and `tray` (the tools)
+lib/       shared helpers: springs, wood texture, seasons
+```
+
+To add an object to the sand, write `objects/<name>.ts` exporting a `CreateObject` (see `objects/types.ts`;
+only `dispose` is required) and add it to the list passed to `createGarden` in `index.ts`. Give it an
+`obstacle` for tools to steer round, or `sweep` to react to a tool passing through.
+
 ### No useEffect
 
 `useEffect` is banned by lint outside `app/archived/` and `app/valentine-card/`. Instead:

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-import { carry, smootherstep } from "./motion";
+import { carry, smootherstep } from "../lib/motion";
 
 /** Moves an object to wherever it is aimed each frame, flying there in an arc when launched. */
 export interface Mover {

@@ -1,21 +1,23 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 
-import { createFrame } from "./frame";
-import { createHeightField, rakePattern, type RakePattern } from "./heightField";
-import { createSpring, stepSpring } from "./motion";
-import { createFlyingSand } from "./particles";
-import { createPicker } from "./picker";
-import { createHeightTexture, createRestingGrains, createSandSurface } from "./sand";
-import { dayOfYear, type Season, seasonDay } from "./season";
-import type { SandContext } from "./tools/hand";
+import { createSpring, stepSpring } from "./lib/motion";
+import { dayOfYear, type Season, seasonDay } from "./lib/season";
+import { createGarden } from "./objects/garden";
+import { createMapleObject } from "./objects/maple";
+import { createHeightField, rakePattern, type RakePattern } from "./sand/heightField";
+import { createFlyingSand } from "./sand/particles";
+import { createHeightTexture, createRestingGrains, createSandSurface } from "./sand/surface";
+import { createFrame } from "./stage/frame";
+import { createPicker } from "./stage/picker";
+import { createTurntable } from "./stage/turntable";
+import type { Controls, Stage } from "./stage/types";
 import { GROOVE_AMPLITUDE, TINE_SPACING } from "./tools/rake";
-import { createTurntable } from "./turntable";
+import type { SandContext } from "./tools/types";
 import { createHomeControls } from "./variants/home";
 import { createTrayControls } from "./variants/tray";
-import type { Controls, Stage } from "./variants/types";
 
-export { isSeason, type Season } from "./season";
+export { isSeason, type Season } from "./lib/season";
 
 export { type GardenPath, HOME_PATHS } from "./variants/home";
 
@@ -171,6 +173,14 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     return FRAME.bottom;
   };
 
+  // --- Garden -------------------------------------------------------------
+  // Everything standing in the sand. Every page has the same garden; only
+  // the controls round it differ.
+  const garden = createGarden(
+    { box, groundAt, half: INNER / 2, day: dayFor(opts.season ?? null), reducedMotion: () => reducedMotion },
+    [createMapleObject],
+  );
+
   // --- Controls -----------------------------------------------------------
   const sandContext: SandContext = {
     field,
@@ -178,6 +188,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     inner: INNER,
     sandLevel: SAND_LEVEL,
     groundAt,
+    obstacles: garden.obstacles,
     kick: (x, z, dirX, dirZ, volume, speed) =>
       reducedMotion ? 0 : flying.kick(x, z, dirX, dirZ, volume, speed),
   };
@@ -196,9 +207,9 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     picker,
     turntable,
     sand: sandContext,
+    garden,
     tableY,
     half: INNER / 2,
-    day: dayFor(opts.season ?? null),
     navigate: (href) => (opts.navigate ? opts.navigate(href) : window.location.assign(href)),
     reducedMotion: () => reducedMotion,
   });
@@ -284,7 +295,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
       return into;
     };
     let all = [0, 0, 0, 0];
-    const beside = controls.bounds();
+    const beside = [...controls.bounds(), ...garden.bounds()];
     for (let iter = 0; iter < 10; iter++) {
       placeCamera(distance, 0, CAMERA_ELEVATION);
       const boxExt = extent(boxCorners, [Infinity, -Infinity, Infinity, -Infinity]);
@@ -323,6 +334,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     last = now;
 
     controls.update(dt);
+    garden.update(dt);
     turntable.update(dt);
     box.rotation.y = BOX_YAW + turntable.angle();
     box.updateMatrixWorld();
@@ -362,6 +374,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     reducedQuery.removeEventListener("change", onReducedChange);
     canvas.removeEventListener("pointermove", onPointerMove);
     controls.dispose();
+    garden.dispose();
     turntable.dispose();
     sand.dispose();
     grains.dispose();
@@ -378,7 +391,7 @@ export function createSandbox(canvas: HTMLCanvasElement, opts: SandboxOptions = 
     renderer.dispose();
   };
 
-  return { resize, setSeason: (season) => controls.setDay?.(dayFor(season)), dispose };
+  return { resize, setSeason: (season) => garden.setDay(dayFor(season)), dispose };
 }
 
 function createContactShadowTexture() {

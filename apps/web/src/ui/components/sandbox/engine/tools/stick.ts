@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
-import type { CarveShape } from "../carve";
-import type { Implement } from "./hand";
+import type { Implement } from "./types";
+import type { CarveShape } from "../sand/carve";
 
 const LENGTH = 0.36;
 const RADIUS = 0.0062;

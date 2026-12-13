@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 
-import { smootherstep } from "./motion";
-import { TURNTABLE_RADIUS } from "./turntable";
+import { smootherstep } from "../lib/motion";
+import { TURNTABLE_RADIUS } from "../stage/turntable";
 
 const MAT_THICK = 0.0024;
 /** Half extents of the linen strip the tools lie on: across it (x) and along it (z, +z the board's end). */

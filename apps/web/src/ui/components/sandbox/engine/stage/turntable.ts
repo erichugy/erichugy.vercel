@@ -1,8 +1,8 @@
 import * as THREE from "three";
 
-import { createSpring, stepSpring } from "./motion";
-import type { PointerInfo } from "./tools/types";
-import { createWoodTexture } from "./wood";
+import type { PointerInfo } from "./picker";
+import { createSpring, stepSpring } from "../lib/motion";
+import { createWoodTexture } from "../lib/wood";
 
 /** Radius of the turning disk, just past the reach of the box's corners. */
 export const TURNTABLE_RADIUS = 0.87;
