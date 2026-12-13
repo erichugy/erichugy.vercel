@@ -44,7 +44,7 @@ const eslintConfig = [
     // read external stores with useSyncExternalStore, and set up DOM-bound
     // objects in a ref callback that returns its cleanup.
     files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/app/archived/**", "src/app/valentine-card/**"],
+    ignores: ["src/app/archived/**"],
     rules: {
       "no-restricted-imports": [
         "error",

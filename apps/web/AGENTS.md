@@ -53,7 +53,7 @@ only `dispose` is required) and add it to the list passed to `createGarden` in `
 
 ### No useEffect
 
-`useEffect` is banned by lint outside `app/archived/` and `app/valentine-card/`. Instead:
+`useEffect` is banned by lint outside `app/archived/`. Instead:
 
 - Values computed from props or state: compute them during render.
 - Responses to a user action: do the work in the event handler.
