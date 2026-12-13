@@ -14,6 +14,8 @@ interface ToolkitOptions {
   tools: Tool[];
   /** The disk under the box: a press that starts on it spins the box. */
   spinner: Pick<Turntable, "press" | "move" | "release">;
+  /** World transforms tools arrive from, by tool id: each flies from there into its spot. */
+  arrivals?: ReadonlyMap<string, THREE.Matrix4>;
   reducedMotion(): boolean;
 }
 
@@ -22,6 +24,8 @@ export interface Toolkit {
   update(dt: number): void;
   /** Places every tool between its tray spot and the hand; run after the box has moved. */
   place(dt: number): void;
+  /** Stops answering the pointer and sets down whatever is held; the tools keep being placed. */
+  leave(): void;
   dispose(): void;
 }
 
@@ -37,6 +41,8 @@ interface Slot {
 const HOVER_RISE = 0.016;
 const TAP_SLOP = 6;
 const PICK_UP_TIME = 0.45;
+// Coming from another page, a tool takes its time, as part of the journey.
+const ARRIVAL_TIME = 1.1;
 const PUT_DOWN_TIME = 0.5;
 const REDUCED_FLIGHT_TIME = 0.2;
 // Clicks this close round a tool's spot still pick it, so thin tools are easy to hit.
@@ -52,7 +58,9 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
     tool.object.matrix.copy(rest);
     tool.object.updateMatrixWorld(true);
     const hit = new THREE.Box3().setFromObject(tool.object);
-    const mover = createMover(tool.object, rest.clone().premultiply(tray.group.matrixWorld));
+    const arrival = opts.arrivals?.get(tool.id);
+    const mover = createMover(tool.object, arrival ?? rest.clone().premultiply(tray.group.matrixWorld));
+    if (arrival) mover.launch(opts.reducedMotion() ? REDUCED_FLIGHT_TIME : ARRIVAL_TIME);
     return { tool, rest, hit, held: false, hover: createSpring(), mover };
   });
 
@@ -243,7 +251,7 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
     }
   };
 
-  const dispose = () => {
+  const detach = () => {
     canvas.removeEventListener("pointerdown", onPointerDown);
     canvas.removeEventListener("pointermove", onPointerMove);
     canvas.removeEventListener("pointerup", onPointerUp);
@@ -252,11 +260,21 @@ export function createToolkit(opts: ToolkitOptions): Toolkit {
     window.removeEventListener("keydown", onKeyDown);
   };
 
+  const leave = () => {
+    detach();
+    if (press?.spin) opts.spinner.release();
+    setActive(null, null);
+    press = null;
+    hovered = null;
+    canvas.style.cursor = "default";
+  };
+
   return {
     update: (dt) => {
       for (const slot of slots) slot.tool.update(dt);
     },
     place,
-    dispose,
+    leave,
+    dispose: detach,
   };
 }

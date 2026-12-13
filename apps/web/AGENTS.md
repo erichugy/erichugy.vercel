@@ -34,7 +34,9 @@ src/
 
 ### Sandbox engine (`ui/components/sandbox/engine/`)
 
-Plain three.js behind one `<ZenSandbox>`; `index.ts` builds the scene and runs the loop.
+Plain three.js behind one `<ZenSandbox>`; `index.ts` builds the scene and runs the loop. `/` and `/sandbox`
+share it through `app/(garden)/layout.tsx`, so moving between them hands things across the same scene
+(`Controls.leave` → the next variant's `arrival`) instead of loading a new one.
 
 ```
 sand/      the sand bed: height field, carving, its surface, flying grains

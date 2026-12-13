@@ -35,5 +35,19 @@ export interface Controls {
   place(dt: number, sway: THREE.Matrix4): void;
   /** World points beyond the box and its disk that the camera has to keep in view, as they lie at rest. */
   bounds(): THREE.Vector3[];
+  /**
+   * Hands the box over to another page's controls: stops answering the
+   * pointer, starts its way out, and says where the things it shares with
+   * the next page are, so they can carry on from there. Until `gone`, it is
+   * still placed each frame.
+   */
+  leave(): Handover;
+  gone(): boolean;
   dispose(): void;
 }
+
+/** What one page's controls pass to the next: where shared things are, in world space, by name. */
+export type Handover = ReadonlyMap<string, THREE.Matrix4>;
+
+/** Builds a page's controls, carrying on from `arrival` when another page handed over to it. */
+export type CreateControls = (stage: Stage, arrival: Handover | null) => Controls;

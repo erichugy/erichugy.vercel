@@ -1,7 +1,8 @@
 import * as THREE from "three";
 
 import { createSpring, stepSpring } from "../lib/motion";
-import type { Controls, Stage } from "../stage/types";
+import type { CreateControls } from "../stage/types";
+import { createMover, type Mover } from "../tools/mover";
 import { createRake } from "../tools/rake";
 
 /** A place on the site that an object in the garden leads to. */
@@ -22,13 +23,19 @@ const RAKE_AT = { x: -0.32, z: -0.27, heading: -0.03 };
 // How far an object lifts off the sand while the pointer is over it.
 const HOVER_LIFT = 0.012;
 const TAP_SLOP = 6;
+// Coming from another page, an object takes its time settling into the sand.
+const ARRIVAL_TIME = 1.1;
+const REDUCED_ARRIVAL_TIME = 0.2;
 
 interface Item {
+  /** The name it is handed over by, to and from other pages. */
+  id: string;
   object: THREE.Object3D;
   /** Where it lies, in box space. */
   rest: THREE.Matrix4;
   path: GardenPath;
   hover: ReturnType<typeof createSpring>;
+  mover: Mover;
   dispose(): void;
 }
 
@@ -36,23 +43,34 @@ interface Item {
  * The home garden: things lying in the sand round the garden's objects,
  * each one a path to another part of the site. Pressing an object follows its path; the disk still turns the box.
  */
-export function createHomeControls(stage: Stage): Controls {
+export const createHomeControls: CreateControls = (stage, arrival) => {
   const { canvas, picker, box, turntable } = stage;
 
+  // Each object starts where it lies, or, handed over from another page,
+  // where it was there, and flies down into its place.
+  const boxInverse = box.matrixWorld.clone().invert();
+  const moverFor = (id: string, object: THREE.Object3D, rest: THREE.Matrix4) => {
+    const from = arrival?.get(id);
+    const mover = createMover(object, from ? from.clone().premultiply(boxInverse) : rest);
+    if (from) mover.launch(stage.reducedMotion() ? REDUCED_ARRIVAL_TIME : ARRIVAL_TIME);
+    return mover;
+  };
+
   const rake = createRake({ x: 0, z: 0, heading: 0 });
+  const rakeRest = rake.lieMatrix(RAKE_AT, stage.sand.groundAt, new THREE.Matrix4());
   const items: Item[] = [
     {
+      id: "rake",
       object: rake.object,
-      rest: rake.lieMatrix(RAKE_AT, stage.sand.groundAt, new THREE.Matrix4()),
+      rest: rakeRest,
       path: HOME_PATHS.rake,
       hover: createSpring(),
+      mover: moverFor("rake", rake.object, rakeRest),
       dispose: rake.dispose,
     },
   ];
-  for (const item of items) {
-    item.object.matrixAutoUpdate = false;
-    box.add(item.object);
-  }
+  for (const item of items) box.add(item.object);
+  let left = false;
 
   let hovered: Item | null = null;
   let overDisk = false;
@@ -119,27 +137,50 @@ export function createHomeControls(stage: Stage): Controls {
   canvas.addEventListener("pointercancel", onPointerUp);
   canvas.addEventListener("pointerleave", onPointerLeave);
 
+  const detach = () => {
+    canvas.removeEventListener("pointerdown", onPointerDown);
+    canvas.removeEventListener("pointermove", onPointerMove);
+    canvas.removeEventListener("pointerup", onPointerUp);
+    canvas.removeEventListener("pointercancel", onPointerUp);
+    canvas.removeEventListener("pointerleave", onPointerLeave);
+  };
+
+  const goal = new THREE.Matrix4();
+
   return {
     update: () => {},
     place: (dt) => {
+      const reduced = stage.reducedMotion();
       for (const item of items) {
-        stepSpring(item.hover, item === hovered ? 1 : 0, stage.reducedMotion() ? 40 : 14, dt);
-        item.object.matrix.copy(item.rest);
-        item.object.matrix.elements[13] += item.hover.value * HOVER_LIFT;
-        item.object.matrixWorldNeedsUpdate = true;
+        stepSpring(item.hover, item === hovered ? 1 : 0, reduced ? 40 : 14, dt);
+        goal.copy(item.rest);
+        goal.elements[13] += item.hover.value * HOVER_LIFT;
+        item.mover.place(goal, dt, reduced);
       }
     },
     bounds: () => [],
+    // The next page takes each object on from where it is now, so this
+    // page's copy of it goes at once.
+    leave: () => {
+      detach();
+      press = null;
+      hovered = null;
+      canvas.style.cursor = "default";
+      left = true;
+      const handover = new Map<string, THREE.Matrix4>();
+      for (const item of items) {
+        handover.set(item.id, item.object.matrixWorld.clone());
+        item.object.visible = false;
+      }
+      return handover;
+    },
+    gone: () => left,
     dispose: () => {
-      canvas.removeEventListener("pointerdown", onPointerDown);
-      canvas.removeEventListener("pointermove", onPointerMove);
-      canvas.removeEventListener("pointerup", onPointerUp);
-      canvas.removeEventListener("pointercancel", onPointerUp);
-      canvas.removeEventListener("pointerleave", onPointerLeave);
+      detach();
       for (const item of items) {
         box.remove(item.object);
         item.dispose();
       }
     },
   };
-}
+};
