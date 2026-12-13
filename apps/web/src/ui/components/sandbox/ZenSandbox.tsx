@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 
-import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/ui/primitives/SegmentedControl";
 
 import { createSandbox, HOME_PATHS, isSeason, type Sandbox, type SandboxVariant, type Season } from "./engine";
 
@@ -49,32 +49,33 @@ const writeSeason = (season: Season | null) => {
 };
 
 export default function ZenSandbox({ variant = "tray" }: { variant?: SandboxVariant }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
   const sandboxRef = useRef<Sandbox | null>(null);
   const season = useSyncExternalStore(subscribeSeason, seasonFromUrl, () => null);
   const router = useRouter();
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const sandbox = createSandbox(canvas, {
-      maxPixelRatio: 1.75,
-      variant,
-      season: seasonFromUrl() ?? undefined,
-      navigate: (href) => router.push(withSeason(href)),
-    });
-    sandboxRef.current = sandbox;
-    const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
-      sandbox.resize(width, height);
-    });
-    observer.observe(canvas);
-    return () => {
-      observer.disconnect();
-      sandbox.dispose();
-      sandboxRef.current = null;
-    };
-  }, [variant, router]);
+  // The canvas owns the sandbox: it is built when the canvas mounts and disposed when it unmounts.
+  const mountSandbox = useCallback(
+    (canvas: HTMLCanvasElement) => {
+      const sandbox = createSandbox(canvas, {
+        maxPixelRatio: 1.75,
+        variant,
+        season: seasonFromUrl() ?? undefined,
+        navigate: (href) => router.push(withSeason(href)),
+      });
+      sandboxRef.current = sandbox;
+      const observer = new ResizeObserver(([entry]) => {
+        const { width, height } = entry.contentRect;
+        sandbox.resize(width, height);
+      });
+      observer.observe(canvas);
+      return () => {
+        observer.disconnect();
+        sandbox.dispose();
+        sandboxRef.current = null;
+      };
+    },
+    [variant, router],
+  );
 
   const pickSeason = (next: Season | null) => {
     sandboxRef.current?.setSeason(next);
@@ -84,7 +85,7 @@ export default function ZenSandbox({ variant = "tray" }: { variant?: SandboxVari
   return (
     <>
       <canvas
-        ref={canvasRef}
+        ref={mountSandbox}
         aria-label={LABELS[variant]}
         className="block h-full w-full touch-none select-none"
       />
@@ -104,11 +105,16 @@ export default function ZenSandbox({ variant = "tray" }: { variant?: SandboxVari
       )}
       <SegmentedControl
         label="Season"
-        options={SEASONS}
         value={season ?? "today"}
         onValueChange={(value) => pickSeason(isSeason(value) ? value : null)}
         className="absolute right-4 top-4 shadow-sm backdrop-blur"
-      />
+      >
+        {SEASONS.map(({ value, label }) => (
+          <SegmentedControlItem key={value} value={value}>
+            {label}
+          </SegmentedControlItem>
+        ))}
+      </SegmentedControl>
     </>
   );
 }

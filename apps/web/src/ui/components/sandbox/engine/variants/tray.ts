@@ -1,19 +1,17 @@
-import { createToolkit } from "../toolkit";
+import type { Controls, Stage } from "../stage/types";
 import { createBoard } from "../tools/board";
-import { createSandTool } from "../tools/hand";
 import { createRake } from "../tools/rake";
+import { createSandTool } from "../tools/sandTool";
 import { createStick } from "../tools/stick";
-import { createTray } from "../tray";
-import { createGardenTree } from "./tree";
-import type { Controls, Stage } from "./types";
+import { createToolkit } from "../tools/toolkit";
+import { createTray } from "../tools/tray";
 
 /**
  * The full toolset: rake, stick and board on a strip in front of the box,
- * picked up and worked on the sand round the seasonal maple in its middle.
+ * picked up and worked on the sand round the garden's objects.
  */
 export function createTrayControls(stage: Stage): Controls {
-  const tree = createGardenTree(stage);
-  const sand = { ...stage.sand, obstacles: [tree.obstacle] };
+  const { sand, garden } = stage;
   const tray = createTray(stage.tableY);
   stage.scene.add(tray.group);
   // Laid across the strip evenly along its length, all at the same slight
@@ -42,10 +40,11 @@ export function createTrayControls(stage: Stage): Controls {
   return {
     update: (dt) => {
       toolkit.update(dt);
-      tree.update(dt);
-      tree.sweep(tools);
+      for (const tool of tools) {
+        const edge = tool.working();
+        if (edge) garden.sweep(edge);
+      }
     },
-    setDay: tree.setDay,
     place: (dt, sway) => {
       tray.group.matrix.multiplyMatrices(sway, home);
       tray.group.updateMatrixWorld(true);
@@ -55,13 +54,12 @@ export function createTrayControls(stage: Stage): Controls {
     bounds: () => {
       tray.group.matrix.copy(home);
       tray.group.updateMatrixWorld(true);
-      return [...tray.bounds(), ...tree.crown()];
+      return tray.bounds();
     },
     dispose: () => {
       toolkit.dispose();
       for (const tool of tools) tool.dispose();
       tray.dispose();
-      tree.dispose();
     },
   };
 }

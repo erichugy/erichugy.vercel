@@ -1,8 +1,7 @@
 import * as THREE from "three";
 
-import { createSpring, stepSpring } from "../motion";
-import { createGardenTree } from "./tree";
-import type { Controls, Stage } from "./types";
+import { createSpring, stepSpring } from "../lib/motion";
+import type { Controls, Stage } from "../stage/types";
 import { createRake } from "../tools/rake";
 
 /** A place on the site that an object in the garden leads to. */
@@ -34,13 +33,11 @@ interface Item {
 }
 
 /**
- * The home garden: the box on its turntable with the seasonal maple in the
- * middle and objects lying in the sand, each one a path to another part of
- * the site. Pressing an object follows its path; the disk still turns the box.
+ * The home garden: things lying in the sand round the garden's objects,
+ * each one a path to another part of the site. Pressing an object follows its path; the disk still turns the box.
  */
 export function createHomeControls(stage: Stage): Controls {
   const { canvas, picker, box, turntable } = stage;
-  const tree = createGardenTree(stage);
 
   const rake = createRake({ x: 0, z: 0, heading: 0 });
   const items: Item[] = [
@@ -123,7 +120,7 @@ export function createHomeControls(stage: Stage): Controls {
   canvas.addEventListener("pointerleave", onPointerLeave);
 
   return {
-    update: (dt) => tree.update(dt),
+    update: () => {},
     place: (dt) => {
       for (const item of items) {
         stepSpring(item.hover, item === hovered ? 1 : 0, stage.reducedMotion() ? 40 : 14, dt);
@@ -132,9 +129,7 @@ export function createHomeControls(stage: Stage): Controls {
         item.object.matrixWorldNeedsUpdate = true;
       }
     },
-    setDay: tree.setDay,
-    // The crown is round, so it reaches the same however the box has turned.
-    bounds: () => tree.crown(),
+    bounds: () => [],
     dispose: () => {
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
@@ -145,7 +140,6 @@ export function createHomeControls(stage: Stage): Controls {
         box.remove(item.object);
         item.dispose();
       }
-      tree.dispose();
     },
   };
 }

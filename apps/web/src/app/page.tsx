@@ -1,4 +1,4 @@
-import ZenSandbox from "@/components/sandbox/ZenSandbox";
+import ZenSandbox from "@/ui/components/sandbox/ZenSandbox";
 
 export default function Page() {
   return (

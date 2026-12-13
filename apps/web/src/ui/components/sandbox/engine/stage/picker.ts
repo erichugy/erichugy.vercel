@@ -1,6 +1,15 @@
 import * as THREE from "three";
 
-import type { PointerInfo } from "./tools/types";
+/** Where the pointer is, as each tool needs it. */
+export interface PointerInfo {
+  clientX: number;
+  /** Canvas width in CSS pixels, so drags can be measured as a share of the view. */
+  width: number;
+  /** The pointer ray's hit on the sand plane, in box space; null when it misses the plane. */
+  local: { x: number; z: number } | null;
+  /** Whether the pointer is over the box (sand or frame) rather than the table. */
+  inBox: boolean;
+}
 
 interface PickerOptions {
   canvas: HTMLCanvasElement;

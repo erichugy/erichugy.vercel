@@ -1,10 +1,10 @@
 import * as THREE from "three";
 
-import { leafColour, type MapleState } from "./season";
-import type { WorkingEdge } from "./tools/hand";
-
-/** Height of whatever lies under (x, z) in box space. */
-type GroundFn = (x: number, z: number) => number;
+import { createFallenLeaves } from "./fallen";
+import { createLeafGeometry } from "./leaf";
+import { createRandom } from "../../lib/random";
+import { leafColour, type MapleState } from "../../lib/season";
+import type { GroundFn, WorkingEdge } from "../../tools/types";
 
 interface MapleOptions {
   /** How the tree looks today. */
@@ -33,8 +33,6 @@ const MOUND_RADIUS = 0.075;
 const TRUNK_HEIGHT = 0.19;
 const RADIAL = 10;
 const LEAF_SIZE = 0.021;
-/** How far a fallen leaf spreads round the point it lies at, as a share of its length. */
-const LEAF_REACH = 0.4;
 // Leaves per unit of a foliage pad's footprint.
 const LEAF_DENSITY = 42000;
 const SEED = 2207;
@@ -44,56 +42,6 @@ interface Pad {
   rx: number;
   ry: number;
 }
-
-const createRandom = (seed: number) => {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-};
-
-
-/** A palmate five-lobed leaf, a unit long, lying flat with its stem at the origin and its tip along -z. */
-const createLeafGeometry = () => {
-  // (degrees from the leaf's axis, distance from the stem)
-  const outline: [number, number][] = [
-    [-135, 0.18],
-    [-112, 0.45],
-    [-100, 0.58],
-    [-90, 0.44],
-    [-72, 0.32],
-    [-58, 0.72],
-    [-48, 0.86],
-    [-40, 0.68],
-    [-22, 0.4],
-    [-8, 0.8],
-    [0, 1],
-    [8, 0.8],
-    [22, 0.4],
-    [40, 0.68],
-    [48, 0.86],
-    [58, 0.72],
-    [72, 0.32],
-    [90, 0.44],
-    [100, 0.58],
-    [112, 0.45],
-    [135, 0.18],
-  ];
-  const shape = new THREE.Shape();
-  shape.moveTo(0, 0);
-  for (const [deg, r] of outline) {
-    const a = (deg * Math.PI) / 180;
-    shape.lineTo(Math.sin(a) * r * 0.5, Math.cos(a) * r * 0.5 + 0.1);
-  }
-  shape.lineTo(0, 0);
-  const geometry = new THREE.ShapeGeometry(shape);
-  geometry.rotateX(-Math.PI / 2);
-  return geometry;
-};
 
 export function createMaple(opts: MapleOptions): Maple {
   const { state } = opts;
@@ -340,41 +288,18 @@ export function createMaple(opts: MapleOptions): Maple {
   group.add(crown);
 
   // Fallen leaves lie on the sand round the tree, browner than those still on it.
-  const fallenLeaves = leaves.filter((l) => l.hold >= state.leaves).slice(0, Math.round(state.fallen * leaves.length));
-  const fallenGeometry = createLeafGeometry();
-  const fallenMaterial = new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide });
-  const fallen = new THREE.InstancedMesh(fallenGeometry, fallenMaterial, Math.max(fallenLeaves.length, 1));
-  fallen.count = fallenLeaves.length;
-  const brown = new THREE.Color("#7a4a2a");
-  const lying = fallenLeaves.map((leaf, i) => {
-    const a = random() * Math.PI * 2;
-    // Most under the crown, a few blown further out.
-    const r = MOUND_RADIUS + 0.015 + 0.2 * Math.sqrt(random()) + (random() < 0.15 ? 0.12 * random() : 0);
-    fallen.setColorAt(i, leafColour(state.colour + leaf.eagerness, colour).lerp(brown, 0.5));
-    return {
-      x: Math.cos(a) * r,
-      z: Math.sin(a) * r,
-      turn: new THREE.Quaternion().setFromEuler(
-        new THREE.Euler((random() - 0.5) * 0.3, random() * Math.PI * 2, (random() - 0.5) * 0.3, "YXZ"),
-      ),
-      scale: leaf.scale,
-    };
+  const fallen = createFallenLeaves({
+    leaves: leaves.filter((l) => l.hold >= state.leaves).slice(0, Math.round(state.fallen * leaves.length)),
+    state,
+    random,
+    from: MOUND_RADIUS + 0.015,
+    groundAt: opts.groundAt,
+    footY: group.position.y,
+    keepIn: opts.half - 0.01,
   });
-  fallen.receiveShadow = true;
-  group.add(fallen);
+  group.add(fallen.mesh);
 
   const obstacle = { x: 0, z: 0, radius: MOUND_RADIUS };
-  const keepIn = opts.half - 0.01;
-  const seat = new THREE.Vector3();
-  const placeFallen = () => {
-    lying.forEach((leaf, i) => {
-      seat.set(leaf.x, opts.groundAt(leaf.x, leaf.z) - group.position.y + 0.0012, leaf.z);
-      matrix.compose(seat, leaf.turn, unit.setScalar(leaf.scale));
-      fallen.setMatrixAt(i, matrix);
-    });
-    fallen.instanceMatrix.needsUpdate = true;
-  };
-  placeFallen();
 
   const box = new THREE.Box3().setFromObject(group);
   const spread = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
@@ -388,37 +313,10 @@ export function createMaple(opts: MapleOptions): Maple {
     group,
     obstacle,
     crown: crownPoints,
-    sweep: ({ x, z, heading, teeth }) => {
-      const dx = Math.sin(heading);
-      const dz = Math.cos(heading);
-      for (const leaf of lying) {
-        const rx = leaf.x - x;
-        const rz = leaf.z - z;
-        const along = rx * dx + rz * dz;
-        if (along < -0.012 || along > 0.022) continue;
-        let across = rx * dz - rz * dx;
-        let offset = Infinity;
-        for (const centre of teeth.centres) {
-          if (Math.abs(across - centre) < Math.abs(offset)) offset = across - centre;
-        }
-        const overlap = teeth.halfWidth + leaf.scale * LEAF_REACH - Math.abs(offset);
-        if (overlap <= 0) continue;
-        let ahead = along;
-        if (Math.abs(offset) > teeth.halfWidth) {
-          // Clipped by a tooth's side, it is brushed off into the gap beside it.
-          across += Math.sign(offset) * overlap;
-        } else {
-          // Caught square on a tooth, it is carried along just ahead of it.
-          ahead = 0.024;
-        }
-        leaf.x = Math.max(-keepIn, Math.min(keepIn, x + dx * ahead + dz * across));
-        leaf.z = Math.max(-keepIn, Math.min(keepIn, z + dz * ahead - dx * across));
-      }
-    },
+    sweep: fallen.sweep,
     update: (dt) => {
       if (!opts.reducedMotion()) time.value += dt;
-      // Seated on the sand afresh each frame, as raking moves it under them.
-      if (lying.length > 0) placeFallen();
+      fallen.place();
     },
     dispose: () => {
       woodGeometry.dispose();
@@ -427,8 +325,6 @@ export function createMaple(opts: MapleOptions): Maple {
       mossMaterial.dispose();
       leafGeometry.dispose();
       leafMaterial.dispose();
-      fallenGeometry.dispose();
-      fallenMaterial.dispose();
       crown.dispose();
       fallen.dispose();
     },
